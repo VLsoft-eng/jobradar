@@ -26,5 +26,6 @@ litellm_settings:
   budget_duration: 30d
 
 general_settings:
-  # Для прод включить авторизацию: раскомментировать и задать env JOBRAWARD_GATEWAY_KEY
-  # master_key: os.environ/JOBRAWARD_GATEWAY_KEY
+  # Мастер-ключ обязателен (v1.1 контракта): задаётся env на процессе шлюза.
+  # Клиент передаёт то же значение в Authorization: Bearer.
+  master_key: os.environ/JOBRAWARD_GATEWAY_KEY
