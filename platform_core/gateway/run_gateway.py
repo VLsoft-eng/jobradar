@@ -55,6 +55,16 @@ def _wait_health(base_url: str, timeout_s: float = 60.0) -> bool:
 
 
 def run(*, mock: bool = False, port: int = DEFAULT_PORT) -> int:
+    # v1.1 контракта: мастер-ключ обязателен (litellm без него не стартует).
+    # Берём из env или генерируем сессионный и печатаем — dev-удобство.
+    master_key = os.environ.get("JOBRAWARD_GATEWAY_KEY")
+    generated = not master_key
+    if generated:
+        import secrets
+
+        master_key = "sk-jobradar-" + secrets.token_hex(16)
+    child_env = {**os.environ, "JOBRAWARD_GATEWAY_KEY": master_key}
+
     if mock:
         from .fake_openai import FakeOpenAIServer
 
@@ -73,8 +83,13 @@ def run(*, mock: bool = False, port: int = DEFAULT_PORT) -> int:
     cmd = litellm_cmd() + ["--config", str(config), "--port", str(port)]
     print(f"[gateway] LiteLLM-прокси: {base_url} ({'мок' if mock else 'реальный'} режим)")
     print(f"[gateway] команда: {' '.join(cmd)}")
+    if generated:
+        print(f"[gateway] сгенерирован сессионный мастер-ключ (положите его в JOBRAWARD_GATEWAY_KEY"
+              f" клиента, чтобы ходить на шлюз): {master_key}")
+    else:
+        print("[gateway] мастер-ключ: из JOBRAWARD_GATEWAY_KEY")
     try:
-        proxy = subprocess.Popen(cmd)
+        proxy = subprocess.Popen(cmd, env=child_env)
     except FileNotFoundError:
         print("[gateway] ошибка: litellm не найден — pip install 'litellm[proxy]'", file=sys.stderr)
         if fake:

@@ -8,12 +8,10 @@
 from __future__ import annotations
 
 import json
-import shutil
+import os
 import socket
 import subprocess
-import sys
 import time
-from pathlib import Path
 
 import httpx
 import pytest
@@ -25,6 +23,17 @@ from platform_core.gateway.ledger import SpendLedger
 from platform_core.gateway.run_gateway import litellm_cmd
 
 pytestmark = pytest.mark.e2e
+
+MASTER_KEY = "sk-jobradar-e2e-test-key"
+
+
+@pytest.fixture(scope="module")
+def monkeymodule():
+    """MonkeyPatch с модульной областью (стандартный рецепт pytest)."""
+    from _pytest.monkeypatch import MonkeyPatch
+
+    with MonkeyPatch.context() as mp:
+        yield mp
 
 
 def _free_port() -> int:
@@ -42,12 +51,13 @@ def fake_server():
 
 
 @pytest.fixture(scope="module")
-def gateway_url(fake_server, tmp_path_factory):
+def gateway_url(fake_server, tmp_path_factory, monkeymodule):
     cmd = litellm_cmd()
     if cmd is None:
         pytest.skip("litellm CLI недоступен")
     port = _free_port()
-    config_path = Path(tmp_path_factory.mktemp("gw")) / "litellm.e2e.yaml"
+    work_dir = tmp_path_factory.mktemp("gw")
+    config_path = work_dir / "litellm.e2e.yaml"
     config_path.write_text(
         "model_list:\n"
         "  - model_name: jobradar-cheap\n"
@@ -66,15 +76,20 @@ def gateway_url(fake_server, tmp_path_factory):
         f"      api_base: {fake_server.base_url}/v1\n"
         "      api_key: fake\n"
         "litellm_settings:\n"
-        "  drop_params: true\n",
+        "  drop_params: true\n"
+        "general_settings:\n"
+        "  master_key: os.environ/JOBRAWARD_GATEWAY_KEY\n",
         encoding="utf-8",
     )
+    # v1.1 контракта: мастер-ключ обязателен на процессе шлюза
+    monkeymodule.setenv("JOBRAWARD_GATEWAY_KEY", MASTER_KEY)
     base_url = f"http://127.0.0.1:{port}"
     # Вывод прокси — в файл: PIPE при непчитываемом буфере блокирует ребёнок.
-    log_path = config_path.parent / "litellm.log"
+    log_path = work_dir / "litellm.log"
     with open(log_path, "w", encoding="utf-8") as log_file:
         proc = subprocess.Popen(cmd + ["--config", str(config_path), "--port", str(port)],
-                                stdout=log_file, stderr=subprocess.STDOUT)
+                                stdout=log_file, stderr=subprocess.STDOUT,
+                                env={**os.environ, "JOBRAWARD_GATEWAY_KEY": MASTER_KEY})
         deadline = time.monotonic() + 90
         ready = False
         while time.monotonic() < deadline:
@@ -100,7 +115,7 @@ def gateway_url(fake_server, tmp_path_factory):
 @pytest.fixture()
 def client(gateway_url, tmp_path):
     ledger = SpendLedger(tmp_path / "ledger.sqlite3")
-    config = GatewayConfig(base_url=gateway_url)
+    config = GatewayConfig(base_url=gateway_url, api_key=MASTER_KEY)
     return GatewayClient(config=config, ledger=ledger)
 
 
@@ -110,7 +125,8 @@ def _drain(client: GatewayClient, messages, **kwargs):
 
 
 def test_models_route_lists_contract_names(gateway_url):
-    resp = httpx.get(gateway_url + "/v1/models", timeout=10)
+    resp = httpx.get(gateway_url + "/v1/models", timeout=10,
+                     headers={"Authorization": f"Bearer {MASTER_KEY}"})
     ids = [m["id"] for m in resp.json()["data"]]
     assert {"jobradar-cheap", "jobradar-smart", "jobradar-mock"} <= set(ids)
 

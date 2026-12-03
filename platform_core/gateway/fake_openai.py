@@ -96,7 +96,10 @@ class _Handler(BaseHTTPRequestHandler):
             return
 
         if self.path.startswith("/v1/chat/completions"):
-            self._send_json(build_chat_completion(body, parsed))
+            if parsed.get("stream"):
+                self._send_stream(body, parsed)
+            else:
+                self._send_json(build_chat_completion(body, parsed))
         elif self.path.startswith("/v1/embeddings"):
             inputs = parsed.get("input") or []
             inputs = inputs if isinstance(inputs, list) else [inputs]
@@ -113,6 +116,36 @@ class _Handler(BaseHTTPRequestHandler):
             )
         else:
             self._send_json({"error": {"message": f"not found: {self.path}"}}, status=404)
+
+    def _send_stream(self, body: bytes, parsed: dict[str, Any]) -> None:
+        """SSE-стрим по контракту: дельта контента/тула, финал с usage, [DONE]."""
+        completion = build_chat_completion(body, parsed)
+        message = completion["choices"][0]["message"]
+        finish_reason = completion["choices"][0]["finish_reason"]
+        usage = completion["usage"]
+
+        if message.get("tool_calls"):
+            delta = {"role": "assistant", "tool_calls": [
+                {"index": 0, **tc} for tc in message["tool_calls"]
+            ]}
+        else:
+            delta = {"role": "assistant", "content": message.get("content") or ""}
+
+        self.send_response(200)
+        self.send_header("Content-Type", "text/event-stream")
+        self.send_header("Cache-Control", "no-cache")
+        self.end_headers()
+
+        def emit(chunk: dict[str, Any]) -> None:
+            self.wfile.write(b"data: " + json.dumps(chunk).encode("utf-8") + b"\n\n")
+
+        emit({"id": completion["id"], "object": "chat.completion.chunk",
+              "model": FAKE_MODEL, "choices": [{"index": 0, "delta": delta, "finish_reason": None}]})
+        emit({"id": completion["id"], "object": "chat.completion.chunk",
+              "model": FAKE_MODEL, "choices": [{"index": 0, "delta": {}, "finish_reason": finish_reason}]})
+        emit({"id": completion["id"], "object": "chat.completion.chunk",
+              "model": FAKE_MODEL, "choices": [], "usage": usage})
+        self.wfile.write(b"data: [DONE]\n\n")
 
 
 class FakeOpenAIServer:
