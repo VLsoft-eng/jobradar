@@ -15,11 +15,14 @@ from agent_core.loop import AgentLoop, LoopLimitExceeded
 
 
 class CoreAgentRunner:
-    def __init__(self, loop: AgentLoop, sessions) -> None:
+    def __init__(self, loop: AgentLoop, sessions, compactor=None) -> None:
         self.loop = loop
         self.sessions = sessions
+        self.compactor = compactor  # callable(store, session_id) -> stats | None (C5)
 
     def run(self, session_id: str, user_text: str) -> Iterator[Dict[str, Any]]:
+        if self.compactor is not None:
+            self.compactor(self.sessions, session_id)
         history_entries = self.sessions.get_messages(session_id)
         self.sessions.append(session_id, "user", user_text)
 
