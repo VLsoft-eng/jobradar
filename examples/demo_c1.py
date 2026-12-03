@@ -1,7 +1,7 @@
 """Demo of ticket C1 (DoD): model calls a tool, gets the result, finishes the answer.
 
-Runs the agent loop on the scripted mock gateway (§11.0: the live LiteLLM
-gateway from H1 connects via OpenAICompatClient by config):
+Runs the agent loop on the scripted mock gateway (§11.0: the live gateway
+connects via config). Event contract v1.2 — совместимо с CLI/TG Р2 (H3):
 
     python3 examples/demo_c1.py
 """
@@ -13,17 +13,11 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 from agent_core.llm.mock import MockGateway  # noqa: E402
-from agent_core.loop import AgentLoop, LoopConfig
-from agent_core.memory.in_memory import InMemorySessionStore
-from agent_core.runner import CoreAgentRunner
-from agent_core.tools.registry import ToolRegistry
-from contracts.agent_runner import (
-    EVENT_ASSISTANT_MESSAGE,
-    EVENT_FINAL_ANSWER,
-    EVENT_TOOL_CALL_FINISHED,
-    EVENT_TOOL_CALL_STARTED,
-)
-from contracts.llm import FunctionCall, ToolCall, assistant_json_reply, assistant_tool_calls_reply
+from agent_core.loop import AgentLoop, LoopConfig  # noqa: E402
+from agent_core.memory.in_memory import InMemorySessionStore  # noqa: E402
+from agent_core.runner import CoreAgentRunner  # noqa: E402
+from agent_core.tools.registry import ToolRegistry  # noqa: E402
+from contracts.llm import FunctionCall, ToolCall, assistant_json_reply, assistant_tool_calls_reply  # noqa: E402
 
 
 def build_registry() -> ToolRegistry:
@@ -58,30 +52,35 @@ def main() -> None:
     store = InMemorySessionStore()
     runner = CoreAgentRunner(loop, store)
 
-    session_id = store.create_session(metadata={"channel": "demo"})
-    print("=== Демо C1: агентный цикл на мок-шлюзе ===\n")
+    session_id = store.create_session(meta={"channel": "demo"})
+    print("=== Демо C1: агентный цикл на мок-шлюзе (события v1.2) ===\n")
     for event in runner.run(session_id, "Сколько будет 17 + 25?"):
-        if event.type == EVENT_ASSISTANT_MESSAGE:
-            message = event.payload["message"]
-            if message.tool_calls:
-                for call in message.tool_calls:
-                    print(f"[модель] -> tool call {call.function.name}({call.function.arguments})")
-            else:
-                print(f"[модель] {message.content!r}")
-        elif event.type == EVENT_TOOL_CALL_STARTED:
-            print(f"[цикл]   исполняю тул {event.payload['name']}")
-        elif event.type == EVENT_TOOL_CALL_FINISHED:
-            print(f"[цикл]   результат тула: {event.payload['result']!r} (ok={event.payload['ok']})")
-        elif event.type == EVENT_FINAL_ANSWER:
-            print(f"\n[финал]  {event.payload['text']}")
+        kind = event["type"]
+        if kind == "tool_call_started":
+            print(f"[модель] -> tool call {event['name']}({event['arguments']})")
+        elif kind == "tool_call_finished":
+            print(f"[цикл]   результат тула: {event['result_preview']!r} (ok={event['ok']})")
+        elif kind == "text_delta":
+            print(f"[модель] {event['text']}")
+        elif kind == "run_finished":
+            usage = event["usage"]
             print(
-                f"         итераций: {event.payload['iterations']}, "
-                f"токены: {event.payload['prompt_tokens']}+{event.payload['completion_tokens']}"
+                f"\n[финал]  итераций: {event['iterations']}, "
+                f"токены: {usage['prompt_tokens']}+{usage['completion_tokens']}"
             )
+        elif kind == "error":
+            print(f"[ошибка] {event['message']}")
 
-    print("\n=== Транскрипт сессии (общая память, контракты SessionStore) ===")
-    for message in store.get_messages(session_id):
-        print(f"  {message.role:9} {str(message.content)[:60]!r}")
+    print("\n=== Транскрипт сессии (общая память, контракт SessionStore v1.2) ===")
+    for entry in store.get_messages(session_id):
+        meta = entry["meta"]
+        extra = ""
+        if meta.get("tool_calls"):
+            call = meta["tool_calls"][0]["function"]
+            extra = f" -> {call['name']}({call['arguments']})"
+        elif meta.get("tool_name"):
+            extra = f" ({meta['tool_name']})"
+        print(f"  {entry['role']:9} {entry['content'][:60]!r}{extra}")
 
 
 if __name__ == "__main__":

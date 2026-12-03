@@ -188,3 +188,53 @@ def assistant_tool_calls_reply(
 
 def dump_json(value: Dict[str, Any]) -> str:
     return json.dumps(value, ensure_ascii=False)
+
+
+# ---------------------------------------------------------------------------
+# SessionStore entry <-> ChatMessage bridge (contract v1.2)
+# Store entries are flat dicts (see session_store.py); the loop speaks
+# ChatMessage. tool_calls / tool_call_id travel inside entry ``meta``.
+# ---------------------------------------------------------------------------
+
+
+def message_to_entry(message: ChatMessage) -> Dict[str, Any]:
+    """ChatMessage -> store entry (role/content/meta without ts)."""
+    meta: Dict[str, Any] = {}
+    if message.tool_calls:
+        meta["tool_calls"] = [
+            {
+                "id": tc.id,
+                "type": tc.type,
+                "function": {"name": tc.function.name, "arguments": tc.function.arguments},
+            }
+            for tc in message.tool_calls
+        ]
+    if message.tool_call_id is not None:
+        meta["tool_call_id"] = message.tool_call_id
+    if message.name is not None:
+        meta["name"] = message.name
+    return {"role": message.role, "content": message.content or "", "meta": meta}
+
+
+def entry_to_message(entry: Dict[str, Any]) -> ChatMessage:
+    """Store entry -> ChatMessage (for replaying history into the loop)."""
+    meta = entry.get("meta") or {}
+    tool_calls = None
+    for tc in meta.get("tool_calls") or []:
+        call = ToolCall(
+            id=tc["id"],
+            type=tc.get("type", "function"),
+            function=FunctionCall(
+                name=tc["function"]["name"],
+                arguments=tc["function"].get("arguments", "{}"),
+            ),
+        )
+        tool_calls = [] if tool_calls is None else tool_calls
+        tool_calls.append(call)
+    return ChatMessage(
+        role=entry.get("role", "user"),
+        content=entry.get("content"),
+        tool_calls=tool_calls,
+        tool_call_id=meta.get("tool_call_id"),
+        name=meta.get("name"),
+    )

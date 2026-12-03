@@ -1,48 +1,57 @@
 """AgentRunner implementation (ticket C1; consumer - interfaces H3).
 
-Implements the frozen ``contracts.agent_runner.AgentRunner`` protocol:
-persists every transcript message to the SessionStore as it appears,
-so a session started in Telegram continues in CLI (shared memory).
+Implements the frozen ``contracts.agent_runner`` protocol (v1.2, dict events):
+persists every transcript entry to the SessionStore as it appears, so a
+session started in Telegram continues in CLI (shared memory). Works with
+any SessionStore implementation (R2 SQLite or R1 in-memory).
 """
 from __future__ import annotations
 
-from typing import Iterator
+from typing import Any, Dict, Iterator
 
-from contracts.agent_runner import (
-    EVENT_ASSISTANT_MESSAGE,
-    EVENT_ERROR,
-    EVENT_START,
-    EVENT_TOOL_CALL_FINISHED,
-    RunnerEvent,
-)
-from contracts.llm import tool_result_message, user_message
-from contracts.session_store import SessionStore
+from contracts.llm import entry_to_message
 
 from agent_core.loop import AgentLoop, LoopLimitExceeded
 
 
 class CoreAgentRunner:
-    def __init__(self, loop: AgentLoop, store: SessionStore) -> None:
+    def __init__(self, loop: AgentLoop, sessions) -> None:
         self.loop = loop
-        self.store = store
+        self.sessions = sessions
 
-    def run(self, session_id: str, user_text: str) -> Iterator[RunnerEvent]:
-        yield RunnerEvent(EVENT_START, {"session_id": session_id, "user_message": user_text})
-        history = self.store.get_messages(session_id)
-        self.store.append_message(session_id, user_message(user_text))
+    def run(self, session_id: str, user_text: str) -> Iterator[Dict[str, Any]]:
+        history_entries = self.sessions.get_messages(session_id)
+        self.sessions.append(session_id, "user", user_text)
+
+        history = []
+        for entry in history_entries:
+            message = entry_to_message(entry)
+            if message.role == "tool" and message.tool_call_id is None:
+                # orphan tool entry (no assistant tool_calls before it, e.g.
+                # written by the echo stub) - not replayable to the API
+                continue
+            history.append(message)
+
         try:
             for event in self.loop.run_iter(history, user_text):
-                if event.type == EVENT_ASSISTANT_MESSAGE:
-                    self.store.append_message(session_id, event.payload["message"])
-                elif event.type == EVENT_TOOL_CALL_FINISHED:
-                    self.store.append_message(
-                        session_id,
-                        tool_result_message(event.payload["tool_call_id"], event.payload["result"]),
+                kind = event.get("type")
+                if kind == "_assistant_entry":
+                    entry = event["entry"]
+                    self.sessions.append(
+                        session_id, entry["role"], entry["content"], entry["meta"]
                     )
+                    continue
+                if kind == "tool_call_finished":
+                    self.sessions.append(
+                        session_id,
+                        "tool",
+                        event["result_preview"],
+                        meta={"tool_name": event["name"], "tool_call_id": event["call_id"]},
+                    )
+                elif kind == "text_delta":
+                    self.sessions.append(session_id, "assistant", event["text"])
                 yield event
         except LoopLimitExceeded:
             pass  # the loop already yielded an error event before raising
         except Exception as exc:  # noqa: BLE001 - report, never crash the interface
-            yield RunnerEvent(
-                EVENT_ERROR, {"message": str(exc), "error_type": type(exc).__name__}
-            )
+            yield {"type": "error", "message": str(exc), "error_type": type(exc).__name__}

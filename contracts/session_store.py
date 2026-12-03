@@ -1,62 +1,70 @@
-"""Session store contract (frozen, day 0).
+"""Session store contract (frozen day 0, canonical v1.2).
 
 Short-term memory: persisted chat transcripts keyed by session id,
 shared by all interfaces (CLI, Telegram) and the agent runner.
+Entries are plain dicts (JSON-friendly), see ``contracts/session_store.md``.
 
 Implementations:
+- R2 (prod, ticket H2): ``platform_core.memory.session_store.SQLiteSessionStore``
 - R1 (dev/test): ``agent_core.memory.in_memory.InMemorySessionStore``
-- R2 (prod, ticket H2): SQLite in ``platform/``
 
-Consumers: ``AgentRunner`` (R1, C1) and interface layer (R2, H3).
-"Начатое в TG продолжается в CLI" = both interfaces talk to one store.
+Consumers: ``AgentRunner`` (persists the transcript) and interface layer (H3).
 
 Any change: separate ``[contract]`` commit + entry in ``contracts/CHANGELOG.md``.
+v1.2: canonical API restored to the day-0 v1.0 dict interface implemented by
+H2/H3 (typed ChatMessage layer moved inside agent_core loop, see ``llm.py``
+helpers ``message_to_entry``/``entry_to_message``); added ``replace_messages``
+(compaction entry point, C5) and ``close()``.
 """
 from __future__ import annotations
 
-from dataclasses import dataclass, field
-from typing import Dict, List, Optional
+from typing import Any, Dict, Iterator, List, Optional, Protocol, runtime_checkable
 
-from contracts.llm import ChatMessage
-
-
-@dataclass
-class SessionInfo:
-    session_id: str
-    message_count: int
-    metadata: Dict[str, str] = field(default_factory=dict)
+#: shape of one transcript entry: {"ts": float, "role": str, "content": str, "meta": dict}
+Entry = Dict[str, Any]
 
 
-class SessionStore:
-    """Transcript storage. Synchronous API; implementations may add locking.
+@runtime_checkable
+class SessionStore(Protocol):
+    """Transcript storage. Synchronous; implementations are thread-safe."""
 
-    Concurrency note: CLI and TG callbacks may hit the same session from
-    different threads, implementations are expected to be thread-safe.
-    """
+    def create_session(self, meta: Optional[Dict[str, Any]] = None) -> str:
+        """Create a session, return a new opaque session id."""
+        ...
 
-    def create_session(
-        self, session_id: Optional[str] = None, metadata: Optional[Dict[str, str]] = None
-    ) -> str:
-        """Create a session, return its id (generate one if not given)."""
-        raise NotImplementedError
+    def append(
+        self,
+        session_id: str,
+        role: str,
+        content: str,
+        meta: Optional[Dict[str, Any]] = None,
+    ) -> None:
+        """Add one entry; role is system|user|assistant|tool; meta is free-form."""
+        ...
 
-    def append_message(self, session_id: str, message: ChatMessage) -> None:
-        raise NotImplementedError
+    def get_messages(self, session_id: str, limit: Optional[int] = None) -> List[Entry]:
+        """Entries in insertion order; ``limit`` = last N entries."""
+        ...
 
-    def get_messages(self, session_id: str, limit: Optional[int] = None) -> List[ChatMessage]:
-        """Transcript in insertion order; ``limit`` = last N messages."""
-        raise NotImplementedError
+    def replace_messages(self, session_id: str, entries: List[Entry]) -> None:
+        """Atomically replace the transcript (compaction entry point, C5)."""
+        ...
 
-    def replace_messages(self, session_id: str, messages: List[ChatMessage]) -> None:
-        """Atomically replace the transcript (used by compaction, C5)."""
-        raise NotImplementedError
+    def list_sessions(self) -> List[Dict[str, Any]]:
+        """``[{"session_id", "created_ts", "meta"}]``, newest first."""
+        ...
 
-    def list_sessions(self) -> List[SessionInfo]:
-        raise NotImplementedError
+    def close(self) -> None:
+        """Release resources (file/db handles); safe to call on in-memory store."""
+        ...
 
-    def get_metadata(self, session_id: str) -> Dict[str, str]:
-        raise NotImplementedError
 
-    def set_metadata(self, session_id: str, metadata: Dict[str, str]) -> None:
-        """Merge ``metadata`` into existing session metadata."""
-        raise NotImplementedError
+def entries_to_wire(entries: Iterator[Entry]) -> Iterator[Entry]:
+    """Pass-through helper documenting the entry shape for implementers."""
+    for entry in entries:
+        yield {
+            "ts": float(entry.get("ts", 0.0)),
+            "role": str(entry.get("role", "")),
+            "content": str(entry.get("content", "")),
+            "meta": dict(entry.get("meta") or {}),
+        }

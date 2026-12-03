@@ -1,78 +1,92 @@
 """In-memory SessionStore (dev/test implementation, R1).
 
-Per §11.0: R1 ships an in-memory/file implementation against the frozen
-contract; R2 provides the production SQLite store (ticket H2). Swapping
-is a config change, not a code change.
+Canonical v1.2 dict API (contracts/session_store.py): entries are
+``{"ts", "role", "content", "meta"}`` dicts, same shape as the production
+SQLiteSessionStore (R2, H2) - swapping is a config change, not a code change.
+Volatile: data is lost on restart, dev/test only.
 """
 from __future__ import annotations
 
 import threading
+import time
 import uuid
-from dataclasses import dataclass, field
-from typing import Dict, List, Optional
-
-from contracts.llm import ChatMessage
-from contracts.session_store import SessionInfo, SessionStore
+from typing import Any, Dict, List, Optional
 
 
-@dataclass
-class _Session:
-    messages: List[ChatMessage] = field(default_factory=list)
-    metadata: Dict[str, str] = field(default_factory=dict)
-
-
-class InMemorySessionStore(SessionStore):
-    """Thread-safe volatile store (lost on restart - dev only)."""
+class InMemorySessionStore:
+    """Thread-safe volatile store implementing contracts/session_store.py."""
 
     def __init__(self) -> None:
         self._lock = threading.RLock()
-        self._sessions: Dict[str, _Session] = {}
+        # sid -> {"meta": dict, "created_ts": float, "entries": list[dict]}
+        self._sessions: Dict[str, Dict[str, Any]] = {}
 
-    def create_session(
-        self, session_id: Optional[str] = None, metadata: Optional[Dict[str, str]] = None
-    ) -> str:
+    def create_session(self, meta: Optional[Dict[str, Any]] = None) -> str:
         with self._lock:
-            sid = session_id or uuid.uuid4().hex
-            if sid in self._sessions:
-                raise ValueError(f"session '{sid}' already exists")
-            self._sessions[sid] = _Session(metadata=dict(metadata or {}))
-            return sid
+            session_id = uuid.uuid4().hex
+            self._sessions[session_id] = {
+                "meta": dict(meta or {}),
+                "created_ts": time.time(),
+                "entries": [],
+            }
+            return session_id
 
-    def append_message(self, session_id: str, message: ChatMessage) -> None:
+    def append(
+        self,
+        session_id: str,
+        role: str,
+        content: str,
+        meta: Optional[Dict[str, Any]] = None,
+    ) -> None:
         with self._lock:
-            self._require(session_id).messages.append(message)
+            session = self._require(session_id)
+            session["entries"].append(
+                {
+                    "ts": time.time(),
+                    "role": role,
+                    "content": str(content or ""),
+                    "meta": dict(meta or {}),
+                }
+            )
 
-    def get_messages(self, session_id: str, limit: Optional[int] = None) -> List[ChatMessage]:
+    def get_messages(self, session_id: str, limit: Optional[int] = None) -> List[Dict[str, Any]]:
         with self._lock:
-            messages = self._require(session_id).messages
-            if limit is None:
-                return list(messages)
-            return list(messages[-int(limit):]) if limit > 0 else []
+            entries = self._require(session_id)["entries"]
+            selected = entries if limit is None else entries[-int(limit):]
+            return [dict(entry) for entry in selected]
 
-    def replace_messages(self, session_id: str, messages: List[ChatMessage]) -> None:
+    def replace_messages(self, session_id: str, entries: List[Dict[str, Any]]) -> None:
         with self._lock:
-            self._require(session_id).messages = list(messages)
-
-    def list_sessions(self) -> List[SessionInfo]:
-        with self._lock:
-            return [
-                SessionInfo(
-                    session_id=sid,
-                    message_count=len(session.messages),
-                    metadata=dict(session.metadata),
-                )
-                for sid, session in self._sessions.items()
+            session = self._require(session_id)
+            session["entries"] = [
+                {
+                    "ts": float(entry.get("ts") or time.time()),
+                    "role": str(entry.get("role", "")),
+                    "content": str(entry.get("content", "")),
+                    "meta": dict(entry.get("meta") or {}),
+                }
+                for entry in entries
             ]
 
-    def get_metadata(self, session_id: str) -> Dict[str, str]:
+    def list_sessions(self) -> List[Dict[str, Any]]:
         with self._lock:
-            return dict(self._require(session_id).metadata)
+            sessions = [
+                {
+                    "session_id": sid,
+                    "created_ts": session["created_ts"],
+                    "meta": dict(session["meta"]),
+                }
+                for sid, session in self._sessions.items()
+            ]
+        sessions.sort(key=lambda item: item["created_ts"], reverse=True)
+        return sessions
 
-    def set_metadata(self, session_id: str, metadata: Dict[str, str]) -> None:
+    def close(self) -> None:
+        """Nothing to release for an in-memory store."""
         with self._lock:
-            self._require(session_id).metadata.update(metadata)
+            self._sessions.clear()
 
-    def _require(self, session_id: str) -> _Session:
+    def _require(self, session_id: str) -> Dict[str, Any]:
         session = self._sessions.get(session_id)
         if session is None:
             raise KeyError(f"unknown session '{session_id}'")
