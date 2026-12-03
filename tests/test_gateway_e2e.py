@@ -75,6 +75,11 @@ def gateway_url(fake_server, tmp_path_factory, monkeymodule):
         f"      model: openai/jobradar-fake\n"
         f"      api_base: {fake_server.base_url}/v1\n"
         "      api_key: fake\n"
+        "  - model_name: jobradar-embed\n"
+        "    litellm_params:\n"
+        f"      model: openai/jobradar-fake\n"
+        f"      api_base: {fake_server.base_url}/v1\n"
+        "      api_key: fake\n"
         "litellm_settings:\n"
         "  drop_params: true\n"
         "general_settings:\n"
@@ -163,9 +168,23 @@ def test_stream_through_gateway(client):
 
 
 def test_embeddings_through_gateway(client):
-    vectors = client.embed(["вакансия", "резюме"], tier="cheap", skill="h2-probe")
+    vectors = client.embed(["вакансия", "резюме"], skill="h2-probe")
     assert len(vectors) == 2 and len(vectors[0]) > 0
     assert client.ledger.summary()["by_skill"]["h2-probe"]["calls"] == 1
+
+
+def test_memory_flow_through_gateway(client, tmp_path):
+    """H2: remember/recall поверх эмбеддингов реального шлюза (детерминированный мок)."""
+    from platform_core.memory.memory_service import MemoryService
+    from platform_core.memory.vector_store import VectorStore
+
+    service = MemoryService(VectorStore(tmp_path / "v.sqlite3"), client.embed)
+    service.remember_many(["вакансия python", "резюме junior", "собеседование завтра"])
+
+    hits = service.recall("вакансия python", k=2)
+    assert len(hits) == 2
+    assert hits[0].text == "вакансия python"  # идентичный текст → cosine 1.0
+    assert client.ledger.summary()["by_tier"]["embed"]["calls"] >= 2
 
 
 def test_error_recorded_when_gateway_down(tmp_path):
