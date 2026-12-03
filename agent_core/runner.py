@@ -44,5 +44,5 @@ class CoreAgentRunner:
             pass  # the loop already yielded an error event before raising
         except Exception as exc:  # noqa: BLE001 - report, never crash the interface
             yield RunnerEvent(
-                EVENT_ERROR, {"error_type": type(exc).__name__, "detail": str(exc)}
+                EVENT_ERROR, {"message": str(exc), "error_type": type(exc).__name__}
             )

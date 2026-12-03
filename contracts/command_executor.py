@@ -36,5 +36,16 @@ class CommandExecutor(Protocol):
         timeout_s: float = 60.0,
         env: Optional[dict] = None,
     ) -> CommandResult:
-        """Run ``command`` and never raise on non-zero exit; raise on infra failure."""
+        """Run ``command``, never raise on non-zero exit; raise on infra failure.
+
+        Semantics (v1.1, absorbed from command_executor.md):
+        - timeout is hard: kill the process, ``exit_code = -1``, ``timed_out = True``,
+          timeout message in ``stderr``;
+        - decode both streams as UTF-8 with replacement; implementations cap output
+          (recommendation: 1 MB per stream) so a tool cannot eat the context;
+        - strip ``\\r`` from output of Windows commands (implementation-side);
+        - ``cwd`` for the docker backend is a path inside the mounted volume
+          (host<->container mapping is R2's config concern).
+        Dangerous-command confirmation (gating) lives in the core shell tool, not here.
+        """
         ...

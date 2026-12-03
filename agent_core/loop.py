@@ -96,7 +96,11 @@ class AgentLoop:
                 for call in response.message.tool_calls:
                     yield RunnerEvent(
                         EVENT_TOOL_CALL_STARTED,
-                        {"tool_call_id": call.id, "name": call.function.name},
+                        {
+                            "tool_call_id": call.id,
+                            "name": call.function.name,
+                            "arguments": call.function.arguments,
+                        },
                     )
                     result, ok = self.registry.execute(
                         call.function.name, call.function.arguments
@@ -128,8 +132,8 @@ class AgentLoop:
         yield RunnerEvent(
             EVENT_ERROR,
             {
+                "message": f"no final answer after {self.config.max_iterations} iterations",
                 "error_type": "LoopLimitExceeded",
-                "detail": f"no final answer after {self.config.max_iterations} iterations",
             },
         )
         raise LoopLimitExceeded(

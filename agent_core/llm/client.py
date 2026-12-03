@@ -1,6 +1,7 @@
 """OpenAI-compatible HTTP client for the LLM gateway (ticket C1, contract day 0).
 
-All model calls go through the gateway (H1): ``POST {base_url}/chat/completions``.
+All model calls go through the gateway (H1): ``POST {base_url}/v1/chat/completions``
+(contracts/llm.py + gateway.md v1.0; base URL from ``JOBRAWARD_GATEWAY_URL``).
 Retries with exponential backoff on transport errors and retryable HTTP
 statuses (429, 5xx). No external dependencies (stdlib urllib only).
 """
@@ -80,7 +81,7 @@ class OpenAICompatClient:
         if self.api_key:
             headers["Authorization"] = f"Bearer {self.api_key}"
         request = urllib.request.Request(
-            f"{self.base_url}/chat/completions", data=body, headers=headers, method="POST"
+            f"{self.base_url}/v1/chat/completions", data=body, headers=headers, method="POST"
         )
         try:
             with urllib.request.urlopen(request, timeout=self.timeout_s) as response:

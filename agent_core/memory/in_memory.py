@@ -42,9 +42,12 @@ class InMemorySessionStore(SessionStore):
         with self._lock:
             self._require(session_id).messages.append(message)
 
-    def get_messages(self, session_id: str) -> List[ChatMessage]:
+    def get_messages(self, session_id: str, limit: Optional[int] = None) -> List[ChatMessage]:
         with self._lock:
-            return list(self._require(session_id).messages)
+            messages = self._require(session_id).messages
+            if limit is None:
+                return list(messages)
+            return list(messages[-int(limit):]) if limit > 0 else []
 
     def replace_messages(self, session_id: str, messages: List[ChatMessage]) -> None:
         with self._lock:

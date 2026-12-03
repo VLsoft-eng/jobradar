@@ -1,9 +1,10 @@
 """OpenAI-compatible chat wire contract (frozen, day 0).
 
-The LLM gateway (platform, ticket H1, LiteLLM) exposes
-``POST {base_url}/chat/completions`` with OpenAI request/response JSON.
-This module is the single mapping between wire dicts and Python objects
-used by both streams (R1 core, R2 platform).
+The LLM gateway (platform_core, ticket H1, LiteLLM) exposes
+``POST {base_url}/v1/chat/completions`` with OpenAI request/response JSON
+(gateway.md v1.0: base URL env ``JOBRAWARD_GATEWAY_URL``, default
+``http://127.0.0.1:4000``). This module is the single mapping between wire
+dicts and Python objects used by both streams (R1 core, R2 platform).
 
 Any change: separate ``[contract]`` commit + entry in ``contracts/CHANGELOG.md``.
 """

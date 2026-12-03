@@ -43,7 +43,8 @@ class SessionStore:
     def append_message(self, session_id: str, message: ChatMessage) -> None:
         raise NotImplementedError
 
-    def get_messages(self, session_id: str) -> List[ChatMessage]:
+    def get_messages(self, session_id: str, limit: Optional[int] = None) -> List[ChatMessage]:
+        """Transcript in insertion order; ``limit`` = last N messages."""
         raise NotImplementedError
 
     def replace_messages(self, session_id: str, messages: List[ChatMessage]) -> None:
