@@ -20,6 +20,12 @@ model_list:
       api_key: os.environ/OPENAI_API_KEY
       api_base: os.environ/OPENAI_API_BASE
 
+  - model_name: jobradar-embed        # эмбеддинги векторной памяти (H2)
+    litellm_params:
+      model: openai/text-embedding-3-small
+      api_key: os.environ/OPENAI_API_KEY
+      api_base: os.environ/OPENAI_API_BASE
+
 litellm_settings:
   drop_params: true                   # не падать на параметрах, которые модель не знает
   max_budget: 10                      # USD, цель PRD §6: <= $10/мес

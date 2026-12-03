@@ -16,12 +16,15 @@ import httpx
 from .config import GatewayConfig
 from .ledger import SpendLedger
 
-#: логические маршруты шлюза (контракт, v1.0) — уровни «дороговизны» модели
+#: логические маршруты шлюза (контракт, v1.2) — уровни «дороговизны» модели
 TIER_TO_MODEL = {
     "cheap": "jobradar-cheap",
     "smart": "jobradar-smart",
     "mock": "jobradar-mock",
 }
+
+#: маршрут эмбеддингов (контракт v1.2): /v1/embeddings — не чат-модель
+EMBED_MODEL = "jobradar-embed"
 
 
 class GatewayError(RuntimeError):
@@ -181,18 +184,18 @@ class GatewayClient:
         self._record_chat(tier=tier, skill=skill, result=result, status="ok", latency_ms=result.latency_ms)
         yield {"type": "run_finished", "result": result}
 
-    def embed(self, texts: list[str], *, tier: str = "cheap", skill: str | None = None) -> list[list[float]]:
+    def embed(self, texts: list[str], *, model: str = EMBED_MODEL, skill: str | None = None) -> list[list[float]]:
         """POST /v1/embeddings (используется H2 для векторной памяти)."""
-        payload = {"model": self._model_for(tier), "input": texts}
+        payload = {"model": model, "input": texts}
         started = time.monotonic()
         data = self._post("/v1/embeddings", json_body=payload)
-        latency_ms = int((time.monotonic() - started) * 1000)
+        latency_ms = _elapsed_ms(started)
         usage = _usage_from(data) or Usage()
         embeddings = [item["embedding"] for item in sorted(data.get("data", []), key=lambda i: i.get("index", 0))]
         self._record_raw(
-            tier=tier,
+            tier="embed",
             skill=skill,
-            model=data.get("model", TIER_TO_MODEL[tier]),
+            model=data.get("model", model),
             usage=usage,
             cost_usd=_cost_from(data) or 0.0,
             status="ok",

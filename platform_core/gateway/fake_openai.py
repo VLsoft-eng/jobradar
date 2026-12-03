@@ -1,9 +1,12 @@
-"""Fake OpenAI-сервер — детерминированный бэкенд маршрута `jobradar-mock`.
+"""Fake OpenAI-сервер — детерминированный бэкенд маршрутов мок-режима.
 
 Семантика мока зафиксирована в contracts/gateway.md («Семантика мока»):
 1) без tools — content = текст последнего сообщения пользователя (или "mock-ok");
 2) с tools — ровно один tool_call {"name": "echo", "arguments": {"text": ...}};
 3) usage: prompt = max(1, ceil(байт_запроса/4)), completion = 7, стоимость 0.
+
+Эмбеддинги детерминированы содержимым текста (нормированный вектор из md5) —
+векторы разных текстов различимы и пригодны для cosine-поиска в тестах H2.
 
 Чистый stdlib (http.server) — без внешних зависимостей, годится и для e2e-тестов
 шлюза, и для мок-режима `run_gateway --mock`.
@@ -11,6 +14,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
 import math
 import threading
@@ -18,7 +22,17 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from typing import Any
 
 FAKE_MODEL = "jobradar-fake"
+FAKE_EMBED_MODEL = "jobradar-fake-embed"
 COMPLETION_TOKENS = 7
+EMBED_DIM = 8
+
+
+def embed_text(text: str) -> list[float]:
+    """Детерминированный нормированный вектор текста (без внешних зависимостей)."""
+    digest = hashlib.md5(text.encode("utf-8")).digest()
+    raw = [b / 255.0 for b in digest[:EMBED_DIM]]
+    norm = math.sqrt(sum(v * v for v in raw)) or 1.0
+    return [round(v / norm, 6) for v in raw]
 
 
 def build_chat_completion(body: bytes, parsed: dict[str, Any]) -> dict[str, Any]:
@@ -106,10 +120,10 @@ class _Handler(BaseHTTPRequestHandler):
             self._send_json(
                 {
                     "object": "list",
-                    "model": FAKE_MODEL,
+                    "model": FAKE_EMBED_MODEL,
                     "data": [
-                        {"object": "embedding", "index": i, "embedding": [0.0] * 8}
-                        for i in range(len(inputs))
+                        {"object": "embedding", "index": i, "embedding": embed_text(str(text))}
+                        for i, text in enumerate(inputs)
                     ],
                     "usage": {"prompt_tokens": len(inputs), "total_tokens": len(inputs)},
                 }

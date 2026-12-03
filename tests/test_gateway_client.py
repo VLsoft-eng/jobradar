@@ -141,6 +141,7 @@ def test_stream_deltas_and_ledger(tmp_path):
 
 def test_embed_ordered_and_recorded(tmp_path):
     def handler(request: httpx.Request) -> httpx.Response:
+        assert json.loads(request.content)["model"] == "jobradar-embed"
         return httpx.Response(200, json={
             "model": "m",
             "data": [{"index": 1, "embedding": [0.2] * 4}, {"index": 0, "embedding": [0.1] * 4}],
