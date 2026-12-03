@@ -10,12 +10,12 @@ harness + базовые скиллы, месяц 2: доработка по т�
 ## Структура
 
 ```
-agent_core/     # Р1: агентный цикл, тулы ядра, MCP-клиент, compaction   (C1–C5)
-platform_core/  # Р2: шлюз, память, интерфейсы, песочница, наблюдаемость (H1–H5)
-contracts/      # замороженные интерфейсы между потоками (§11.0)
+agent_core/       # Р1: агентный цикл, тулы ядра, MCP-клиент, compaction   (C1–C5)
+platform_core/    # Р2: шлюз, память, интерфейсы, песочница, наблюдаемость (H1–H5)
+contracts/        # замороженные интерфейсы между потоками (§11.0)
 skills/ mcp/ fixtures/  # скиллы, MCP-серверы, фикстуры
-docs/           # PRD
-tests/          # тесты всех компонентов
+docs/             # PRD
+tests/            # тесты всех компонентов (tests/agent_core/ — Р1)
 ```
 
 `platform/` из PRD называется `platform_core/` — коллизия со stdlib (см. contracts/README.md).
@@ -24,16 +24,18 @@ tests/          # тесты всех компонентов
 
 ```bash
 python -m venv .venv
-.venv/Scripts/pip install -e ".[dev]"        # Windows; на Linux: venv/bin/pip
-.venv/Scripts/python -m pytest -q            # юнит + guard
+.venv/bin/pip install -e ".[dev]"            # Windows: .venv\Scripts\pip ...
+python -m pytest -q                          # юнит + guard
+python3 -m unittest discover -s tests -t .   # ядро без зависимостей (stdlib unittest)
+python3 examples/demo_c1.py                  # демо агентного цикла на мок-шлюзе
 
 # шлюз без ключей (мок, детерминированный):
-.venv/Scripts/python -m platform_core.gateway.run_gateway --mock
+python -m platform_core.gateway.run_gateway --mock
 # реальный режим (env OPENAI_API_KEY, опц. OPENAI_API_BASE):
-.venv/Scripts/python -m platform_core.gateway.run_gateway
+python -m platform_core.gateway.run_gateway
 ```
 
-Тесты шлюза сквозь реальный LiteLLM-прокси: `.venv/Scripts/python -m pytest -q -m e2e`
+Тесты шлюза сквозь реальный LiteLLM-прокси: `python -m pytest -q -m e2e`
 (поднимает fake OpenAI + прокси на эфемерных портах, ~1–2 мин).
 
 ## Секундомер расхода (H1)
@@ -47,20 +49,22 @@ result = client.chat(messages, tier="cheap", skill="my-skill")
 client.ledger.summary(days=30)   # токены/стоимость: всего, by_tier, by_skill
 ```
 
+## Интерфейсы (H3)
+
+`python -m platform_core.interfaces.cli` · `python -m platform_core.interfaces.tg_bot`
+(токен TG — env `JOBRAWARD_TG_BOT_TOKEN`). Общий контекст сессий: `data/jobradar.sqlite3` —
+начатое в TG продолжается в CLI.
+
 ## Статус (месяц 1)
 
 | Тикет | Что | Владелец | Статус |
 |---|---|---|---|
-| день 0 | контракт-фриз: gateway, SessionStore, CommandExecutor, AgentRunner | оба | **готово** |
-| H1 | LLM-шлюз: LiteLLM, маршруты, бюджет, клиент, леджер, guard, e2e | Р2 | **готово** |
+| день 0 | контракт-фриз: gateway, SessionStore, CommandExecutor, AgentRunner, llm wire | оба | **готово** (слито; канон — `contracts/*.py`) |
+| C1 | Агентный цикл + нативный tool calling (реестр, мок-шлюз, HTTP-клиент, runner, in-memory store) | Р1 | **готово** (мок-шлюз; интеграция с GatewayClient — конец W2) |
+| H1 | LLM-шлюз: LiteLLM, маршруты, бюджет, клиент, леджер, guard, e2e 6/6 | Р2 | **готово** |
 | H2 | Память: SQLite-сессии + векторный поиск (VectorStore, MemoryService) | Р2 | **готово** |
-| H3 | Интерфейсы ×2: CLI + TG-бот, общая память и очередь задач (TaskQueue), EchoRunner | Р2 | **готово** (на EchoRunner до слияния C1) |
-| C1 | Агентный цикл + нативный tool calling | Р1 | в работе (мок-шлюз) |
+| H3 | Интерфейсы ×2: CLI + TG-бот, общая память и очередь задач (TaskQueue), EchoRunner | Р2 | **готово** (на EchoRunner до слияния с C1) |
 | C2 | ФС-инструменты + AGENTS/SKILL.md | Р1 | план W2 |
 | B3/B2 | cal-mcp, напоминания поверх TaskQueue | Р2 | план W2–4 |
 | B1/B5 | веб-поиск, gh-mcp | Р1 | план W2–3 |
 | C3, C4, C5, H4, H5, B4, S0 | остальное месяца 1 | Р1/Р2 | план W3–4 |
-
-H3 запуски: `python -m platform_core.interfaces.cli` · `python -m platform_core.interfaces.tg_bot`
-(токен TG — env `JOBRAWARD_TG_BOT_TOKEN`). Общий контекст: `data/jobradar.sqlite3`
-(сессии + очередь в одной БД).
