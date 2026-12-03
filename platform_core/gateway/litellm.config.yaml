@@ -1,0 +1,30 @@
+# Конфиг LiteLLM-шлюза JobRadar — РЕАЛЬНЫЙ режим (H1, contracts/gateway.md).
+#
+# Запуск: litellm --config platform_core/gateway/litellm.config.yaml --port 4000
+# Требует env (любой OpenAI-совместимый провайдер):
+#   OPENAI_API_KEY   — ключ провайдера
+#   OPENAI_API_BASE  — (опц.) базовый URL провайдера, если не OpenAI напрямую
+#
+# Разработка/тесты без ключей: platform_core/gateway/litellm.mock.config.yaml
+# (python -m platform_core.gateway.run_gateway --mock).
+
+model_list:
+  - model_name: jobradar-cheap        # классификация, скоринг, извлечение
+    litellm_params:
+      model: openai/gpt-4o-mini
+      api_key: os.environ/OPENAI_API_KEY
+      api_base: os.environ/OPENAI_API_BASE
+  - model_name: jobradar-smart        # генерация, сложные рассуждения
+    litellm_params:
+      model: openai/gpt-4o
+      api_key: os.environ/OPENAI_API_KEY
+      api_base: os.environ/OPENAI_API_BASE
+
+litellm_settings:
+  drop_params: true                   # не падать на параметрах, которые модель не знает
+  max_budget: 10                      # USD, цель PRD §6: <= $10/мес
+  budget_duration: 30d
+
+general_settings:
+  # Для прод включить авторизацию: раскомментировать и задать env JOBRAWARD_GATEWAY_KEY
+  # master_key: os.environ/JOBRAWARD_GATEWAY_KEY

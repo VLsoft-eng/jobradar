@@ -1,0 +1,143 @@
+"""Fake OpenAI-сервер — детерминированный бэкенд маршрута `jobradar-mock`.
+
+Семантика мока зафиксирована в contracts/gateway.md («Семантика мока»):
+1) без tools — content = текст последнего сообщения пользователя (или "mock-ok");
+2) с tools — ровно один tool_call {"name": "echo", "arguments": {"text": ...}};
+3) usage: prompt = max(1, ceil(байт_запроса/4)), completion = 7, стоимость 0.
+
+Чистый stdlib (http.server) — без внешних зависимостей, годится и для e2e-тестов
+шлюза, и для мок-режима `run_gateway --mock`.
+"""
+
+from __future__ import annotations
+
+import json
+import math
+import threading
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from typing import Any
+
+FAKE_MODEL = "jobradar-fake"
+COMPLETION_TOKENS = 7
+
+
+def build_chat_completion(body: bytes, parsed: dict[str, Any]) -> dict[str, Any]:
+    messages = parsed.get("messages") or []
+    last_user = next(
+        (m.get("content") for m in reversed(messages) if m.get("role") == "user"),
+        None,
+    )
+    if not isinstance(last_user, str) or not last_user:
+        last_user = "mock-ok"
+
+    tools = parsed.get("tools") or []
+    prompt_tokens = max(1, math.ceil(len(body) / 4))
+
+    if tools:
+        message: dict[str, Any] = {
+            "role": "assistant",
+            "content": None,
+            "tool_calls": [
+                {
+                    "id": "call_mock_1",
+                    "type": "function",
+                    "function": {"name": "echo", "arguments": json.dumps({"text": last_user})},
+                }
+            ],
+        }
+        finish_reason = "tool_calls"
+    else:
+        message = {"role": "assistant", "content": last_user}
+        finish_reason = "stop"
+
+    return {
+        "id": "chatcmpl-mock-0001",
+        "object": "chat.completion",
+        "created": 0,
+        "model": FAKE_MODEL,
+        "choices": [{"index": 0, "message": message, "finish_reason": finish_reason}],
+        "usage": {
+            "prompt_tokens": prompt_tokens,
+            "completion_tokens": COMPLETION_TOKENS,
+            "total_tokens": prompt_tokens + COMPLETION_TOKENS,
+        },
+    }
+
+
+class _Handler(BaseHTTPRequestHandler):
+    server: "FakeOpenAIServer"  # type: ignore[assignment]
+
+    def log_message(self, *args: Any) -> None:  # тишина в тестовом выводе
+        pass
+
+    def _send_json(self, payload: dict[str, Any], status: int = 200) -> None:
+        raw = json.dumps(payload).encode("utf-8")
+        self.send_response(status)
+        self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Length", str(len(raw)))
+        self.end_headers()
+        self.wfile.write(raw)
+
+    def do_GET(self) -> None:  # noqa: N802 (требование http.server)
+        if self.path.startswith("/v1/models"):
+            self._send_json({"object": "list", "data": [{"id": FAKE_MODEL, "object": "model"}]})
+        elif self.path.startswith("/health"):
+            self._send_json({"status": "ok"})
+        else:
+            self._send_json({"error": {"message": f"not found: {self.path}"}}, status=404)
+
+    def do_POST(self) -> None:  # noqa: N802
+        length = int(self.headers.get("Content-Length") or 0)
+        body = self.rfile.read(length)
+        try:
+            parsed = json.loads(body or b"{}")
+        except json.JSONDecodeError:
+            self._send_json({"error": {"message": "bad json"}}, status=400)
+            return
+
+        if self.path.startswith("/v1/chat/completions"):
+            self._send_json(build_chat_completion(body, parsed))
+        elif self.path.startswith("/v1/embeddings"):
+            inputs = parsed.get("input") or []
+            inputs = inputs if isinstance(inputs, list) else [inputs]
+            self._send_json(
+                {
+                    "object": "list",
+                    "model": FAKE_MODEL,
+                    "data": [
+                        {"object": "embedding", "index": i, "embedding": [0.0] * 8}
+                        for i in range(len(inputs))
+                    ],
+                    "usage": {"prompt_tokens": len(inputs), "total_tokens": len(inputs)},
+                }
+            )
+        else:
+            self._send_json({"error": {"message": f"not found: {self.path}"}}, status=404)
+
+
+class FakeOpenAIServer:
+    """ThreadingHTTPServer на эфемерном порту; start()/stop(), свойство base_url."""
+
+    def __init__(self, host: str = "127.0.0.1", port: int = 0) -> None:
+        self._server = ThreadingHTTPServer((host, port), _Handler)
+        self._server.fake_mode = True  # type: ignore[attr-defined]
+        self._thread: threading.Thread | None = None
+
+    @property
+    def base_url(self) -> str:
+        host, port = self._server.server_address[:2]
+        return f"http://{host}:{port}"
+
+    @property
+    def port(self) -> int:
+        return int(self._server.server_address[1])
+
+    def start(self) -> None:
+        self._thread = threading.Thread(target=self._server.serve_forever, daemon=True)
+        self._thread.start()
+
+    def stop(self) -> None:
+        self._server.shutdown()
+        self._server.server_close()
+        if self._thread:
+            self._thread.join(timeout=5)

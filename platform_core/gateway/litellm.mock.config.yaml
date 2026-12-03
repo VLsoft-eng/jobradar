@@ -1,0 +1,25 @@
+# Конфиг LiteLLM-шлюза JobRadar — МОК-режим (без ключей провайдера).
+# Запуск: python -m platform_core.gateway.run_gateway --mock
+# Поднимает fake OpenAI (platform_core/gateway/fake_openai.py) на 127.0.0.1:9101
+# и проксирует ВСЕ три маршрута контракта на него — детерминированные ответы
+# для разработки и тестов агентного цикла (§11.0: мок-шлюз).
+
+model_list:
+  - model_name: jobradar-cheap
+    litellm_params:
+      model: openai/jobradar-fake
+      api_base: http://127.0.0.1:9101/v1
+      api_key: fake
+  - model_name: jobradar-smart
+    litellm_params:
+      model: openai/jobradar-fake
+      api_base: http://127.0.0.1:9101/v1
+      api_key: fake
+  - model_name: jobradar-mock
+    litellm_params:
+      model: openai/jobradar-fake
+      api_base: http://127.0.0.1:9101/v1
+      api_key: fake
+
+litellm_settings:
+  drop_params: true
