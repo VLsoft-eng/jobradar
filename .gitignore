@@ -1,0 +1,18 @@
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+.pytest_cache/
+.venv/
+venv/
+build/
+dist/
+
+# Данные и секреты
+data/
+*.sqlite3
+.env
+
+# OS
+Thumbs.db
+.DS_Store
