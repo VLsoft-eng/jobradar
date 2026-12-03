@@ -54,7 +54,13 @@ client.ledger.summary(days=30)   # токены/стоимость: всего, 
 | день 0 | контракт-фриз: gateway, SessionStore, CommandExecutor, AgentRunner | оба | **готово** |
 | H1 | LLM-шлюз: LiteLLM, маршруты, бюджет, клиент, леджер, guard, e2e | Р2 | **готово** |
 | H2 | Память: SQLite-сессии + векторный поиск (VectorStore, MemoryService) | Р2 | **готово** |
+| H3 | Интерфейсы ×2: CLI + TG-бот, общая память и очередь задач (TaskQueue), EchoRunner | Р2 | **готово** (на EchoRunner до слияния C1) |
 | C1 | Агентный цикл + нативный tool calling | Р1 | в работе (мок-шлюз) |
 | C2 | ФС-инструменты + AGENTS/SKILL.md | Р1 | план W2 |
-| B1/B5/B3 | веб-поиск, gh-mcp, cal-mcp (начала) | Р1/Р2 | план W2–3 |
-| C3, C4, C5, H3, H4, H5, B2, B4, S0 | остальное месяца 1 | Р1/Р2 | план W3–4 |
+| B3/B2 | cal-mcp, напоминания поверх TaskQueue | Р2 | план W2–4 |
+| B1/B5 | веб-поиск, gh-mcp | Р1 | план W2–3 |
+| C3, C4, C5, H4, H5, B4, S0 | остальное месяца 1 | Р1/Р2 | план W3–4 |
+
+H3 запуски: `python -m platform_core.interfaces.cli` · `python -m platform_core.interfaces.tg_bot`
+(токен TG — env `JOBRAWARD_TG_BOT_TOKEN`). Общий контекст: `data/jobradar.sqlite3`
+(сессии + очередь в одной БД).
