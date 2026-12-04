@@ -59,12 +59,21 @@ client.ledger.summary(days=30)   # токены/стоимость: всего, 
 
 | Тикет | Что | Владелец | Статус |
 |---|---|---|---|
-| день 0 | контракт-фриз: gateway, SessionStore, CommandExecutor, AgentRunner, llm wire | оба | **готово** (слито; канон — `contracts/*.py`) |
-| C1 | Агентный цикл + нативный tool calling (реестр, мок-шлюз, HTTP-клиент, runner, in-memory store) | Р1 | **готово** (мок-шлюз; интеграция с GatewayClient — конец W2) |
+| день 0 | контракт-фриз: gateway, SessionStore, CommandExecutor, AgentRunner, llm wire | оба | **готово** (слито; канон — `contracts/*.py`, v1.2) |
+| C1 | Агентный цикл + нативный tool calling (реестр, мок-шлюз, HTTP-клиент, runner, in-memory store) | Р1 | **готово** |
+| C2 | ФС-инструменты (read/write/edit/list_dir, jail), AGENTS.md loader, SKILL.md discovery + load_skill, prompt builder | Р1 | **готово** |
+| C3 | Shell-тул + LocalCommandExecutor (pwsh 7+/bash), таймауты/капы, gating опасных команд, jail cwd | Р1 | **готово** |
+| C4 | MCP-клиент (stdio JSON-RPC 2.0) + мини-фреймворк серверов + echo-стенд | Р1 | **готово** |
+| C5 | Compaction: учёт токенов, порог, суммаризация через шлюз, replace_messages; runner(+compactor) | Р1 | **готово** |
+| B1 | Веб-поиск: web_search (Tavily, TAVILY_API_KEY) + fetch_page | Р1 | **готово** (транспорт инъекцируется) |
+| B5 | gh-mcp: 5 тулов GitHub API (PAT из env GITHUB_TOKEN) поверх C4 | Р1 | **готово** |
+| C1×H1 | W2-интеграция: GatewayLLMGateway адаптер (мок → живой шлюз = конструкция) | Р1 | **готово** |
+| S0 | Scenario-replay тесты + сквозное демо (`examples/demo_month1.py`) | Р1 | **готово** (135 passed) |
 | H1 | LLM-шлюз: LiteLLM, маршруты, бюджет, клиент, леджер, guard, e2e 6/6 | Р2 | **готово** |
 | H2 | Память: SQLite-сессии + векторный поиск (VectorStore, MemoryService) | Р2 | **готово** |
-| H3 | Интерфейсы ×2: CLI + TG-бот, общая память и очередь задач (TaskQueue), EchoRunner | Р2 | **готово** (на EchoRunner до слияния с C1) |
-| C2 | ФС-инструменты + AGENTS/SKILL.md | Р1 | план W2 |
+| H3 | Интерфейсы ×2: CLI + TG-бот, TaskQueue, EchoRunner | Р2 | **готово** (флаг `--runner agent` подключит C1) |
 | B3/B2 | cal-mcp, напоминания поверх TaskQueue | Р2 | план W2–4 |
-| B1/B5 | веб-поиск, gh-mcp | Р1 | план W2–3 |
-| C3, C4, C5, H4, H5, B4, S0 | остальное месяца 1 | Р1/Р2 | план W3–4 |
+| H4, H5, B4, S0-слияние | песочница, наблюдаемость, живые ICS, общее демо | Р2/оба | план W3–4 |
+
+Демо: `python3 examples/demo_month1.py` (сквозное), `python3 examples/demo_c1.py` (только цикл).
+Тесты: `python3 -m unittest discover -s tests -t .` · `python -m pytest -q -m "not e2e"`.
