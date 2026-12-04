@@ -3,7 +3,9 @@
 Семантика мока зафиксирована в contracts/gateway.md («Семантика мока»):
 1) без tools — content = текст последнего сообщения пользователя (или "mock-ok");
 2) с tools — ровно один tool_call {"name": "echo", "arguments": {"text": ...}};
-3) usage: prompt = max(1, ceil(байт_запроса/4)), completion = 7, стоимость 0.
+3) если последнее сообщение — результат тула (role=tool), мок отвечает текстом
+   MOCK_AFTER_TOOL с finish_reason="stop" (v1.3: цикл агента завершается);
+4) usage: prompt = max(1, ceil(байт_запроса/4)), completion = 7, стоимость 0.
 
 Эмбеддинги детерминированы содержимым текста (нормированный вектор из md5) —
 векторы разных текстов различимы и пригодны для cosine-поиска в тестах H2.
@@ -25,6 +27,8 @@ FAKE_MODEL = "jobradar-fake"
 FAKE_EMBED_MODEL = "jobradar-fake-embed"
 COMPLETION_TOKENS = 7
 EMBED_DIM = 8
+#: ответ мока на результат тула (контракт v1.3) — финальный текст хода
+MOCK_AFTER_TOOL = "mock-ok: результат тула получен"
 
 
 def embed_text(text: str) -> list[float]:
@@ -37,6 +41,7 @@ def embed_text(text: str) -> list[float]:
 
 def build_chat_completion(body: bytes, parsed: dict[str, Any]) -> dict[str, Any]:
     messages = parsed.get("messages") or []
+    last = messages[-1] if messages else {}
     last_user = next(
         (m.get("content") for m in reversed(messages) if m.get("role") == "user"),
         None,
@@ -47,8 +52,13 @@ def build_chat_completion(body: bytes, parsed: dict[str, Any]) -> dict[str, Any]
     tools = parsed.get("tools") or []
     prompt_tokens = max(1, math.ceil(len(body) / 4))
 
-    if tools:
-        message: dict[str, Any] = {
+    if last.get("role") == "tool":
+        # контракт v1.3: после результата тула мок отвечает текстом — цикл агента
+        # завершается за два вызова (иначе «вечный» tool_call упирается в лимит итераций)
+        message = {"role": "assistant", "content": MOCK_AFTER_TOOL}
+        finish_reason = "stop"
+    elif tools:
+        message = {
             "role": "assistant",
             "content": None,
             "tool_calls": [

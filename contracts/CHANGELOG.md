@@ -12,6 +12,7 @@
 | 2026-12-04 | 1.0 | agent_runner.md | Первичный фриз (день 0) | Р2 |
 | 2026-12-04 | 1.1 | gateway.md | Авторизация обязательна: JOBRAWARD_GATEWAY_KEY = мастер-ключ шлюза (litellm без него не стартует) | Р2 |
 | 2026-12-04 | 1.2 | gateway.md | Добавлен маршрут jobradar-embed (эмбеддинги для H2) | Р2 |
+| 2026-12-04 | 1.3 | gateway.md | Мок-семантика: если последнее сообщение запроса — `role="tool"`, мок отвечает текстом (`finish_reason="stop"`) — цикл агента на моке завершается за 2 вызова; прочее поведение без изменений | Р2 |
 | 2026-12-04 | 1.0 | llm.py | Первичный фриз (день 0): wire-типы `ChatMessage`/`ToolCall`/`FunctionCall`/`ToolDef`/`Usage`/`ChatResponse` + мапперы `messages_to_wire`/`parse_chat_completion`/`tool_defs_to_wire`/`tool_result_message` | Р1 |
 | 2026-12-04 | 1.0 | tools.py | Первичный фриз (день 0): протокол `ToolHandler` | Р1 |
 | 2026-12-04 | 1.0 | session_store.py | Первичный фриз (день 0): типизированный API на `ChatMessage` | Р1 |
