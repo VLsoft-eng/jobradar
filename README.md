@@ -72,8 +72,15 @@ client.ledger.summary(days=30)   # токены/стоимость: всего, 
 | H1 | LLM-шлюз: LiteLLM, маршруты, бюджет, клиент, леджер, guard, e2e 6/6 | Р2 | **готово** |
 | H2 | Память: SQLite-сессии + векторный поиск (VectorStore, MemoryService) | Р2 | **готово** |
 | H3 | Интерфейсы ×2: CLI + TG-бот, TaskQueue, EchoRunner | Р2 | **готово** (флаг `--runner agent` подключит C1) |
-| B3/B2 | cal-mcp, напоминания поверх TaskQueue | Р2 | план W2–4 |
-| H4, H5, B4, S0-слияние | песочница, наблюдаемость, живые ICS, общее демо | Р2/оба | план W3–4 |
+| B2 | Напоминания: set_reminder (тул для C1), мини-cron + parse_when, доставка в CLI/TG | Р2 | **готово** (DoD «через 2 минуты» / «каждое утро в 9:00») |
+| B3 | cal-mcp: CalDAV-клиент на httpx (MKCALENDAR/PUT/REPORT), gating cal_create_event, Radicale-стенд | Р2 | **готово** (Яндекс = env CALDAV_URL/USER/PASSWORD) |
+| B4 | extcal-mcp: YAML-реестр ICS, парсер (unfold/UTC/all-day), кэш, extcal_get_deadlines | Р2 | **готово** |
+| H4 | Песочница: DockerCommandExecutor (network=none, caps, hard-timeout kill) | Р2 | **готово** (интеграция с живым демоном) |
+| H5 | Наблюдаемость: JSONL-трейсер (trace/span+usage), дашборд `platform_core.observability.dashboard` | Р2 | **готово** |
+| C3×H4 | executor-фабрика: local → docker = `JOBRADAR_EXECUTOR_BACKEND` (конфиг, не код) | Р2 | **готово** |
+
+**Итог месяца 1:** весь ТЗ закрыт — ядро (30 б) + harness (20 б) + базовые скиллы (10 б). Опциональный X1 (вишлист-трекер, до 5 доп.) — по остатку времени.
 
 Демо: `python3 examples/demo_month1.py` (сквозное), `python3 examples/demo_c1.py` (только цикл).
-Тесты: `python3 -m unittest discover -s tests -t .` · `python -m pytest -q -m "not e2e"`.
+Тесты: `python3 -m unittest discover -s tests -t .` · `python -m pytest -q -m "not e2e"` · e2e шлюза `-m e2e`.
+Наблюдаемость: `python -m platform_core.observability.dashboard [days]`.
