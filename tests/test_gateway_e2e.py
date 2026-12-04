@@ -191,7 +191,6 @@ def test_error_recorded_when_gateway_down(tmp_path):
     config = GatewayConfig(base_url="http://127.0.0.1:1")  # порт 1 — соединение отвергнется
     ledger = SpendLedger(tmp_path / "ledger.sqlite3")
     client = GatewayClient(config=config, ledger=ledger)
-    from platform_core.gateway.client import GatewayError
     with pytest.raises(GatewayError):
         client.chat([{"role": "user", "content": "x"}])
     assert ledger.summary()["calls"] == 1  # ошибка зафиксирована

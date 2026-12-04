@@ -10,7 +10,6 @@ from __future__ import annotations
 import xml.etree.ElementTree as ET
 from dataclasses import dataclass
 from datetime import datetime, timezone
-from typing import Any
 
 import httpx
 
@@ -36,7 +35,7 @@ class CalDAVClient:
 
     @classmethod
     def connect(cls, base_url: str, username: str = "", password: str = "",
-                timeout_s: float = 20.0) -> "CalDAVClient":
+                timeout_s: float = 20.0) -> CalDAVClient:
         client = httpx.Client(base_url=base_url, timeout=timeout_s,
                               auth=(username, password) if username else None)
         return cls(client)
