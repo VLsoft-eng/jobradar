@@ -103,7 +103,9 @@ class ShellToolTest(unittest.TestCase):
         tool = ShellTool(self.executor, workspace_root=self.root, confirm=lambda cmd, m: True)
         out = tool.run("echo shutdown plan")  # harmless payload behind the trigger word
         self.assertIn("exit=0", out)
-        self.assertIn("shutdown plan", out)
+        # pwsh echo выводит аргументы построчно, bash — в одну строку: проверяем слова
+        self.assertIn("shutdown", out)
+        self.assertIn("plan", out)
 
     def test_cwd_jail(self):
         self.assertIn("Error", self.tool.run("echo x", cwd="../outside"))
