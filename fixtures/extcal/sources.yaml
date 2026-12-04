@@ -1,0 +1,5 @@
+sources:
+  - name: career-days
+    kind: career
+    description: Дни карьеры, окна наборов, олимпиады (курируемый список)
+    path: fixtures/extcal/career.ics

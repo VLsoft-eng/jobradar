@@ -1,0 +1,22 @@
+BEGIN:VCALENDAR
+VERSION:2.0
+PRODID:-//JobRadar//extcal fixtures//RU
+BEGIN:VEVENT
+UID:career-day-yandex-2026
+SUMMARY:День карьеры Яндекса
+DTSTART:20261210T130000Z
+DTEND:20261210T180000Z
+DESCRIPTION:Стенды команд\, экспресс-интервью
+END:VEVENT
+BEGIN:VEVENT
+UID:intake-tinkoff-2027-spring
+SUMMARY:Окно набора стажировок Т-Банка закрывается
+DTSTART:20270120T090000Z
+DESCRIPTION:Дедлайн подачи заявки на весеннюю стажировку
+END:VEVENT
+BEGIN:VEVENT
+UID:olympiad-code-2026
+SUMMARY:Олимпиада по программированию — регистрация
+DTSTART:20261225T100000Z
+END:VEVENT
+END:VCALENDAR
