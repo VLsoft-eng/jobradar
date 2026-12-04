@@ -6,112 +6,24 @@
 
 from __future__ import annotations
 
-import calendar
 import json
 import re
 import time
-from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 from urllib.request import urlopen
 
 import yaml
 
+from platform_core.ics import Event, parse_ics  # канонический парсер (platform_core/ics.py)
+
 DEFAULT_DIR = Path(__file__).resolve().parents[1] / "data" / "extcal"
 REFRESH_TIMEOUT_S = 15
 
 _KEYWORDS = re.compile(r"(дедлайн|deadline|закрывается|окно набора|last day|closes)", re.IGNORECASE)
 
-
-@dataclass(frozen=True)
-class Event:
-    uid: str
-    summary: str
-    start_ts: float
-    end_ts: float | None = None
-    description: str = ""
-
-    def as_dict(self, now: float | None = None) -> dict[str, Any]:
-        out: dict[str, Any] = {
-            "uid": self.uid,
-            "summary": self.summary,
-            "start": time.strftime("%Y-%m-%d %H:%M", time.localtime(self.start_ts)),
-            "start_ts": self.start_ts,
-        }
-        if now is not None:
-            out["days_left"] = max(0, int((self.start_ts - now) // 86400))
-        if self.end_ts:
-            out["end_ts"] = self.end_ts
-        if self.description:
-            out["description"] = self.description
-        return out
-
-
-# -- ICS-парсер (самописный, минимум для внешних фидов) ----------------------
-
-_DT_UTC = re.compile(r"^(\d{4})(\d{2})(\d{2})T(\d{2})(\d{2})(\d{2})Z$")
-_DT_FLOAT = re.compile(r"^(\d{4})(\d{2})(\d{2})T(\d{2})(\d{2})(\d{2})$")
-_DT_DATE = re.compile(r"^(\d{4})(\d{2})(\d{2})$")
-
-
-def _unfold(text: str) -> list[str]:
-    lines = text.replace("\r\n", "\n").split("\n")
-    out: list[str] = []
-    for line in lines:
-        if line.startswith((" ", "\t")) and out:
-            out[-1] += line[1:]
-        else:
-            out.append(line)
-    return out
-
-
-def _parse_dt(value: str) -> float:
-    value = value.strip()
-    match = _DT_UTC.match(value)
-    if match:  # UTC → unix напрямую (timegm), локальное время получит localtime при выводе
-        y, mo, d, h, mi, s = map(int, match.groups())
-        return float(calendar.timegm((y, mo, d, h, mi, s, 0, 0, 0)))
-    match = _DT_FLOAT.match(value)
-    if match:
-        y, mo, d, h, mi, s = map(int, match.groups())
-        return time.mktime((y, mo, d, h, mi, s, 0, 0, -1))
-    match = _DT_DATE.match(value)
-    if match:
-        y, mo, d = map(int, match.groups())
-        return time.mktime((y, mo, d, 0, 0, 0, 0, 0, -1))
-    raise ValueError(f"неизвестный формат DTSTART/DTEND: {value!r}")
-
-
-def parse_ics(text: str) -> list[Event]:
-    """Минимальный парсер: VEVENT с UID/SUMMARY/DTSTART/DTEND/DESCRIPTION."""
-    events: list[Event] = []
-    current: dict[str, str] | None = None
-    for line in _unfold(text):
-        stripped = line.strip()
-        if stripped == "BEGIN:VEVENT":
-            current = {}
-            continue
-        if stripped == "END:VEVENT":
-            if current and "DTSTART" in current:
-                try:
-                    events.append(Event(
-                        uid=current.get("UID", ""),
-                        summary=current.get("SUMMARY", "(без названия)"),
-                        start_ts=_parse_dt(current["DTSTART"]),
-                        end_ts=_parse_dt(current["DTEND"]) if "DTEND" in current else None,
-                        description=current.get("DESCRIPTION", ""),
-                    ))
-                except ValueError:
-                    pass  # событие с непарсable датой не роняет фид
-            current = None
-            continue
-        if current is None or ":" not in stripped:
-            continue
-        head, _, value = stripped.partition(":")
-        name = head.split(";")[0].upper()
-        if name in {"UID", "SUMMARY", "DTSTART", "DTEND", "DESCRIPTION"}:
-            current[name] = (value.replace("\\n", " ").replace("\\,", ",").strip())
-    return sorted(events, key=lambda e: e.start_ts)
+__all__ = ["Event", "parse_ics", "registry_path", "load_registry", "refresh",
+           "load_cached_events", "schedule", "deadlines", "to_json"]
 
 
 # -- реестр + кэш ------------------------------------------------------------
