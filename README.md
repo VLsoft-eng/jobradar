@@ -22,15 +22,17 @@ tests/            # тесты всех компонентов (tests/agent_core
 
 ## Быстрый старт
 
+⚠️ На Windows `python3` — заглушка Microsoft Store; везде используй `python`.
+
 ```bash
 python -m venv .venv
-.venv/bin/pip install -e ".[dev]"            # Windows: .venv\Scripts\pip ...
-python -m pytest -q                          # юнит + guard
-python3 -m unittest discover -s tests -t .   # ядро без зависимостей (stdlib unittest)
-python3 examples/demo_c1.py                  # демо агентного цикла на мок-шлюзе
+.venv/Scripts/pip install -e ".[dev]"        # Windows; на Linux/macOS: .venv/bin/pip
+python -m pytest -q                          # все тесты (юнит + guard + e2e)
+python -m unittest discover -s tests/agent_core -t .   # ядро без зависимостей (stdlib)
+python examples/demo_c1.py                   # демо агентного цикла на мок-шлюзе
 
 # шлюз без ключей (мок, детерминированный):
-python -m platform_core.gateway.run_gateway --mock
+python -m platform_core.gateway.run_gateway --mock   # ключ из вывода — в env JOBRAWARD_GATEWAY_KEY
 # реальный режим (env OPENAI_API_KEY, опц. OPENAI_API_BASE):
 python -m platform_core.gateway.run_gateway
 ```
@@ -49,11 +51,31 @@ result = client.chat(messages, tier="cheap", skill="my-skill")
 client.ledger.summary(days=30)   # токены/стоимость: всего, by_tier, by_skill
 ```
 
-## Интерфейсы (H3)
+## Интерфейсы (H3) и сборка агента (W4)
 
-`python -m platform_core.interfaces.cli` · `python -m platform_core.interfaces.tg_bot`
-(токен TG — env `JOBRAWARD_TG_BOT_TOKEN`). Общий контекст сессий: `data/jobradar.sqlite3` —
-начатое в TG продолжается в CLI.
+```bash
+# CLI: заглушка echo (default) или настоящий агент C1–C5
+python -m platform_core.interfaces.cli
+python -m platform_core.interfaces.cli --runner agent --mcp extcal --no-web
+
+# Telegram-бот (токен — env JOBRAWARD_TG_BOT_TOKEN)
+python -m platform_core.interfaces.tg_bot --runner agent
+
+# пробник MCP-сервера без агента; стенд личного календаря
+python -m platform_core.mcp_probe --server extcal --tool extcal_get_deadlines --args '{"days": 400}'
+python -m platform_core.caldav.radicale_stand
+```
+
+Общий контекст CLI и TG — одна SQLite (`data/jobradar.sqlite3`): сессии и очередь задач;
+напоминания доставляются в канал-источник (`local` → терминал, `telegram` → чат).
+Составка агента — `platform_core/agent_setup.py` (`build_agent`): реестр тулов
+(файлы C2, shell C3×H4, веб B1, напоминания B2, MCP B3–B5 через C4, скиллы),
+промпт с AGENTS.md, compaction (C5), трассировка (H5).
+
+## Ручное тестирование
+
+- [Чеклист подготовки](docs/testing/01-preparation-checklist.md) — окружение, стенды, дымовые автотесты
+- [Чеклист ручного тестирования](docs/testing/02-manual-testing-checklist.md) — сценарии A–L с ожидаемыми результатами и протоколом
 
 ## Статус (месяц 1)
 
@@ -71,7 +93,7 @@ client.ledger.summary(days=30)   # токены/стоимость: всего, 
 | S0 | Scenario-replay тесты + сквозное демо (`examples/demo_month1.py`) | Р1 | **готово** (135 passed) |
 | H1 | LLM-шлюз: LiteLLM, маршруты, бюджет, клиент, леджер, guard, e2e 6/6 | Р2 | **готово** |
 | H2 | Память: SQLite-сессии + векторный поиск (VectorStore, MemoryService) | Р2 | **готово** |
-| H3 | Интерфейсы ×2: CLI + TG-бот, TaskQueue, EchoRunner | Р2 | **готово** (флаг `--runner agent` подключит C1) |
+| H3 | Интерфейсы ×2: CLI + TG-бот, TaskQueue, общий контекст | Р2 | **готово** (`--runner echo\|agent`) |
 | B2 | Напоминания: set_reminder (тул для C1), мини-cron + parse_when, доставка в CLI/TG | Р2 | **готово** (DoD «через 2 минуты» / «каждое утро в 9:00») |
 | B3 | cal-mcp: CalDAV-клиент на httpx (MKCALENDAR/PUT/REPORT), gating cal_create_event, Radicale-стенд | Р2 | **готово** (Яндекс = env CALDAV_URL/USER/PASSWORD) |
 | B4 | extcal-mcp: YAML-реестр ICS, парсер (unfold/UTC/all-day), кэш, extcal_get_deadlines | Р2 | **готово** |
