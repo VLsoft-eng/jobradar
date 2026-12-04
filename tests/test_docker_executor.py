@@ -78,6 +78,27 @@ class DockerArgsTest(unittest.TestCase):
         self.assertEqual(len(result.stdout), executor.max_output)
 
 
+class FactoryTest(unittest.TestCase):
+    def test_backend_by_env(self):
+        import os
+
+        from platform_core.executors.factory import make_executor
+
+        os.environ["JOBRADAR_EXECUTOR_BACKEND"] = "docker"
+        try:
+            executor = make_executor(self.root if hasattr(self, "root") else Path("."))
+            self.assertEqual(executor.backend, "docker")
+        finally:
+            os.environ.pop("JOBRADAR_EXECUTOR_BACKEND", None)
+
+        os.environ["JOBRADAR_EXECUTOR_BACKEND"] = "local"
+        try:
+            executor = make_executor(Path("."))
+            self.assertEqual(executor.backend, "local")
+        finally:
+            os.environ.pop("JOBRADAR_EXECUTOR_BACKEND", None)
+
+
 @unittest.skipUnless(daemon_available(), "docker daemon недоступен")
 class DockerIntegrationTest(unittest.TestCase):
     """DoD H4: команды агента исполняются только внутри контейнера (Linux/bash)."""
