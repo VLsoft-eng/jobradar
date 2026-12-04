@@ -82,6 +82,31 @@ class SQLiteSessionStore:
             for r in rows
         ]
 
+    def replace_messages(self, session_id: str, entries: list[dict]) -> None:
+        """Атомарно заменяет транскрипт (точка входа compaction, C5; контракт v1.2).
+
+        Один транзакционный блок: либо весь новый транскрипт, либо прежний.
+        """
+        rows = []
+        for entry in entries:
+            role = entry.get("role", "user")
+            if role not in {"system", "user", "assistant", "tool"}:
+                raise ValueError(f"недопустимая роль: {role!r} (контракт session_store.md)")
+            rows.append((
+                session_id,
+                float(entry.get("ts") or time.time()),
+                role,
+                str(entry.get("content", "")),
+                json.dumps(entry.get("meta") or {}, ensure_ascii=False),
+            ))
+        with self._lock, self._conn:
+            self._conn.execute("DELETE FROM session_messages WHERE session_id = ?", (session_id,))
+            self._conn.executemany(
+                "INSERT INTO session_messages (session_id, ts, role, content, meta)"
+                " VALUES (?, ?, ?, ?, ?)",
+                rows,
+            )
+
     def list_sessions(self) -> list[dict]:
         rows = self._conn.execute(
             "SELECT session_id, created_ts, meta FROM sessions ORDER BY created_ts DESC"

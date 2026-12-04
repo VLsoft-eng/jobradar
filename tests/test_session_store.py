@@ -69,6 +69,42 @@ def test_missing_session_returns_empty(tmp_path):
     assert store.get_messages("no-such") == []
 
 
+def test_replace_messages_is_contract_entry_point(tmp_path):
+    """Контракт v1.2: атомарная замена транскрипта — точка входа compaction (C5)."""
+    store = SQLiteSessionStore(tmp_path / "s.sqlite3")
+    sid = store.create_session()
+    for i in range(5):
+        store.append(sid, "user", f"msg-{i}")
+
+    store.replace_messages(sid, [
+        {"ts": 1000.0, "role": "user", "content": "[Сводка] …", "meta": {"summary": True}},
+        {"ts": 1001.0, "role": "assistant", "content": "ответ"},
+    ])
+    msgs = store.get_messages(sid)
+    assert [m["content"] for m in msgs] == ["[Сводка] …", "ответ"]
+    assert msgs[0]["ts"] == 1000.0 and msgs[0]["meta"] == {"summary": True}
+    assert msgs[1]["meta"] == {}
+
+
+def test_replace_messages_rolls_back_on_invalid_entry(tmp_path):
+    store = SQLiteSessionStore(tmp_path / "s.sqlite3")
+    sid = store.create_session()
+    store.append(sid, "user", "исходная запись")
+
+    with pytest.raises(ValueError):
+        store.replace_messages(sid, [
+            {"role": "user", "content": "новая"},
+            {"role": "boss", "content": "невалидная роль"},
+        ])
+    assert [m["content"] for m in store.get_messages(sid)] == ["исходная запись"]
+
+
+def test_store_satisfies_frozen_protocol(tmp_path):
+    from contracts.session_store import SessionStore
+
+    assert isinstance(SQLiteSessionStore(tmp_path / "s.sqlite3"), SessionStore)
+
+
 def test_parallel_appends_thread_safe(tmp_path):
     store = SQLiteSessionStore(tmp_path / "s.sqlite3")
     sid = store.create_session()
