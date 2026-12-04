@@ -103,6 +103,6 @@ python -m platform_core.caldav.radicale_stand
 
 **Итог месяца 1:** весь ТЗ закрыт — ядро (30 б) + harness (20 б) + базовые скиллы (10 б). Опциональный X1 (вишлист-трекер, до 5 доп.) — по остатку времени.
 
-Демо: `python3 examples/demo_month1.py` (сквозное), `python3 examples/demo_c1.py` (только цикл).
-Тесты: `python3 -m unittest discover -s tests -t .` · `python -m pytest -q -m "not e2e"` · e2e шлюза `-m e2e`.
+Демо: `python examples/demo_month1.py` (сквозное), `python examples/demo_c1.py` (только цикл) — из venv.
+Тесты: `python -m unittest discover -s tests -t .` · `python -m pytest -q -m "not e2e"` · e2e шлюза `-m e2e`.
 Наблюдаемость: `python -m platform_core.observability.dashboard [days]`.

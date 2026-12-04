@@ -5,7 +5,7 @@
 пункты зависят от предыдущих.
 
 Среда-эталон: Windows 11, Python 3.13, Git Bash (или PowerShell), репо `C:\Users\Lenovo\jobradar`.
-На других машинах команды те же, пути — свои.
+На других машинах команды те же, пути — свои; **отличия для macOS — §1a ниже**.
 
 ---
 
@@ -45,6 +45,28 @@
       docker --version      # 27.x
       wsl -l -v             # docker-desktop в списке
       ```
+
+### 1a. Отличия для macOS
+
+Код кроссплатформенный по дизайну: shell-тул на не-Windows хосте использует
+`/bin/bash` (pwsh на mac **не нужен вовсе** — это требование рубрики для Windows).
+Отличия только в командах подготовки:
+
+| Что | Windows (эталон) | macOS |
+|---|---|---|
+| pip/python в venv | `.venv\Scripts\pip`, `.venv\Scripts\python` | `.venv/bin/pip`, `.venv/bin/python` |
+| интерпретатор | `python` (`python3` — Store-заглушка!) | `python3` системный настоящий; внутри venv — просто `python` |
+| pwsh 7+ | обязателен (shell-тул хоста) | не нужен |
+| winget | да | нет (Homebrew), и не нужен |
+| Docker Desktop | WSL2-бэкенд | обычный бэкенд; первый запуск может спросить разрешения Gatekeeper |
+
+- [ ] mac: `python3 --version` → 3.11+; `python3 -m venv .venv`; дальше везде
+      `.venv/bin/python` (или активируй venv: `source .venv/bin/activate`).
+- [ ] mac: экспорт переменных — `export KEY=value` (как в Git Bash-примерах).
+- [ ] mac: `/bin/bash` — древний 3.2: для тулов агента достаточно; свои сложные
+      скрипты пиши совместимо или ставь `brew install bash`.
+- [ ] mac: ожидания автотестов §7 — 6 «bash-specific» skip-ов **исчезнут** (тесты
+      выполнятся), останутся только 3 docker-интеграционных при незапущенном демоне.
 
 ## 2. Код
 
