@@ -9,12 +9,14 @@ from __future__ import annotations
 
 import argparse
 import sys
-from typing import Callable, Iterator
+import threading
+from typing import Callable
 
 from .context import default_db_path, shared_session
 from .echo_runner import EchoRunner
 from .task_queue import TaskQueue
 from platform_core.memory.session_store import SQLiteSessionStore
+from platform_core.reminders.reminders import run_deliverer
 
 RunnerFactory = Callable[[SQLiteSessionStore], object]
 
@@ -46,12 +48,20 @@ def run_turn(runner, session_id: str, user_input: str, out) -> str:
 
 def run_repl(db_path=None, *, runner_factory: RunnerFactory = default_runner_factory,
              source: str = "cli", input_fn: Callable[[str], str] = input,
-             out=None, intro: str | None = None) -> None:
+             out=None, intro: str | None = None,
+             deliverer: Callable[[TaskQueue, Callable[[str], None]], object] | None = None) -> None:
     out = out if out is not None else sys.stdout
     sessions = SQLiteSessionStore(db_path or default_db_path())
     queue = TaskQueue(db_path or default_db_path())
     session_id = shared_session(sessions, source)
     runner = runner_factory(sessions)
+
+    # B2: доставка напоминаний фоном — печатает в тот же out (CLI-канал)
+    stop = threading.Event()
+    deliverer = deliverer or (lambda q, send: run_deliverer(
+        q, send=send, poll_s=0.5, stop=stop))
+    threading.Thread(target=deliverer, args=(queue, lambda text: _notify(out, text)),
+                     daemon=True).start()
 
     if intro is not None:
         out.write(intro)
@@ -78,6 +88,11 @@ def run_repl(db_path=None, *, runner_factory: RunnerFactory = default_runner_fac
                 out.write(f"  [{t.status}] {t.kind} {t.payload} (id {t.id[:8]})\n")
             continue
         run_turn(runner, session_id, line, out)
+    stop.set()
+
+
+def _notify(out, text: str) -> None:
+    out.write(f"\n{text}\njobradar> ")
 
 
 def main(argv: list[str] | None = None) -> int:

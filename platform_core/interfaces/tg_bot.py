@@ -21,6 +21,7 @@ from .cli import default_runner_factory, run_turn
 from .context import default_db_path, shared_session
 from .task_queue import TaskQueue
 from platform_core.memory.session_store import SQLiteSessionStore
+from platform_core.reminders.reminders import REMINDER_KIND, process_task
 
 API_BASE = "https://api.telegram.org"
 POLL_TIMEOUT_S = 25
@@ -76,6 +77,7 @@ def run_bot(db_path=None, *, token: str | None = None, transport: TelegramTransp
 
     offset = 0
     cycles = 0
+    owner_chat_id: int | None = None
     while max_cycles is None or cycles < max_cycles:
         cycles += 1
         for update in transport.get_updates(offset):
@@ -83,19 +85,28 @@ def run_bot(db_path=None, *, token: str | None = None, transport: TelegramTransp
             incoming = extract_incoming(update)
             if incoming is None:
                 continue
+            owner_chat_id = incoming.chat_id  # личный инструмент — владелец один
             reply = run_turn(runner, session_id, incoming.text, out=_Silent())
             if reply:
                 transport.send_message(incoming.chat_id, reply)
-        _drain_due(queue, transport)
+        _drain_due(queue, transport, owner_chat_id)
 
 
-def _drain_due(queue: TaskQueue, transport: TelegramTransport) -> None:
+def _drain_due(queue: TaskQueue, transport: TelegramTransport,
+               owner_chat_id: int | None) -> None:
+    """Забирает due-задачи: reminder (B2) → TG; прочие — no-op до B3/B4-исполнителей."""
     for task in queue.claim_due():
-        try:
-            # исполнение задач приходит с B2 (напоминания); сейчас — заглушка
-            queue.complete(task.id, result="no-op (исполнитель появится в B2)")
-        except Exception as exc:  # noqa: BLE001 — не роняем цикл бота
-            queue.fail(task.id, str(exc))
+        if task.kind == REMINDER_KIND:
+            chat_id = task.payload.get("chat_id") or owner_chat_id
+            if chat_id is None:
+                queue.fail(task.id, "нет chat_id: пользователь ещё не писал боту")
+                continue
+            try:
+                process_task(task, queue, send=lambda text: transport.send_message(int(chat_id), text))
+            except Exception as exc:  # noqa: BLE001 — не роняем цикл бота
+                queue.fail(task.id, str(exc))
+        else:
+            queue.complete(task.id, result="no-op (исполнитель появится в B3/B4)")
 
 
 class _Silent:
