@@ -4,27 +4,40 @@
 зависимости не растут). Токен — только env `JOBRAWARD_TG_BOT_TOKEN` (PRD §6).
 Общий контекст с CLI: одна сессия и одна очередь (context.shared_session).
 
-Запуск: python -m platform_core.interfaces.tg_bot
-До слияния C1 отвечает EchoRunner (§11.0). Кнопки/карточки — месяц 2 (P4).
+Запуск (из корня репо, в venv):
+
+    python -m platform_core.interfaces.tg_bot                    # заглушка EchoRunner
+    python -m platform_core.interfaces.tg_bot --runner agent     # настоящий агент
+
+Напоминания, поставленные из Telegram, доставляются сюда же (канал telegram) —
+фоновым циклом, независимо от того, открыт ли CLI.
 """
 
 from __future__ import annotations
 
+import argparse
 import os
+import threading
 import time
 from dataclasses import dataclass
 from typing import Any
 
 import httpx
 
-from .cli import default_runner_factory, run_turn
+from platform_core.agent_setup import AgentConfig, BuiltAgent, build_agent
+from platform_core.gateway.client import GatewayClient
+from platform_core.memory.session_store import SQLiteSessionStore
+from platform_core.observability.tracing import Tracer
+from platform_core.reminders.reminders import TELEGRAM_CHANNEL, run_deliverer
+
+from .cli import RUNNERS, default_runner_factory, describe_gateway, run_turn
 from .context import default_db_path, shared_session
 from .task_queue import TaskQueue
-from platform_core.memory.session_store import SQLiteSessionStore
-from platform_core.reminders.reminders import REMINDER_KIND, process_task
 
 API_BASE = "https://api.telegram.org"
 POLL_TIMEOUT_S = 25
+TG_MESSAGE_LIMIT = 4096
+REMINDER_PREFIX = "\U0001F514 "  # 🔔
 
 
 @dataclass(frozen=True)
@@ -35,7 +48,7 @@ class Incoming:
 
 
 class TelegramTransport:
-    """Тонкая обёртка Bot API; подменяется в тестах (httpx.MockTransport)."""
+    """Тонкая обёртка Bot API; подменяется в тестах (подклассом)."""
 
     def __init__(self, token: str, http: httpx.Client | None = None) -> None:
         self.token = token
@@ -49,8 +62,33 @@ class TelegramTransport:
         return resp.json().get("result", [])
 
     def send_message(self, chat_id: int, text: str) -> None:
+        for chunk in split_message(text):
+            self._send_chunk(chat_id, chunk)
+
+    def _send_chunk(self, chat_id: int, text: str) -> None:
         resp = self._http.post("/sendMessage", json={"chat_id": chat_id, "text": text})
         resp.raise_for_status()
+
+
+def split_message(text: str, limit: int = TG_MESSAGE_LIMIT) -> list[str]:
+    """Режет текст по границам строк под лимит Telegram (4096 символов)."""
+    chunks: list[str] = []
+    current = ""
+    for line in text.splitlines(keepends=True):
+        while len(line) > limit:  # сверхдлинная строка — жёсткой нарезкой
+            if current:
+                chunks.append(current)
+                current = ""
+            chunks.append(line[:limit])
+            line = line[limit:]
+        if len(current) + len(line) > limit:
+            chunks.append(current)
+            current = line
+        else:
+            current += line
+    if current:
+        chunks.append(current)
+    return chunks or [""]
 
 
 def extract_incoming(update: dict[str, Any]) -> Incoming | None:
@@ -63,50 +101,100 @@ def extract_incoming(update: dict[str, Any]) -> Incoming | None:
     return Incoming(chat_id=message["chat"]["id"], text=text, update_id=update["update_id"])
 
 
-def run_bot(db_path=None, *, token: str | None = None, transport: TelegramTransport | None = None,
-            max_cycles: int | None = None, source: str = "telegram") -> None:
+class ChannelContext:
+    """Откуда пришло последнее сообщение — chat_id для доставки напоминаний."""
+
+    def __init__(self) -> None:
+        self.chat_id: int | None = None
+
+
+def run_bot(db_path: Any = None, *, token: str | None = None,
+            transport: TelegramTransport | None = None, max_cycles: int | None = None,
+            source: str = "telegram", agent_config: AgentConfig | None = None,
+            gateway_client: GatewayClient | None = None, tracer: Tracer | None = None,
+            owner_id: int | None = None) -> None:
+    """Цикл бота. ``max_cycles`` — ограничение циклов опроса (тесты).
+
+    ``owner_id`` (env JOBRAWARD_TG_OWNER_ID): если задан, сообщения из других чатов
+    игнорируются — инструмент личный.
+    """
     token = token or os.environ.get("JOBRAWARD_TG_BOT_TOKEN")
     if transport is None:
         if not token:
             raise SystemExit("JOBRAWARD_TG_BOT_TOKEN не задан (env) — токен в код не кладём (PRD §6)")
         transport = TelegramTransport(token)
+    if owner_id is None and os.environ.get("JOBRAWARD_TG_OWNER_ID"):
+        owner_id = int(os.environ["JOBRAWARD_TG_OWNER_ID"])
+
     sessions = SQLiteSessionStore(db_path or default_db_path())
-    queue = TaskQueue(db_path or default_db_path())  # общая очередь — база B2 (напоминания)
+    queue = TaskQueue(db_path or default_db_path())  # общая очередь — база B2
     session_id = shared_session(sessions, source)
-    runner = default_runner_factory(sessions)
+    context = ChannelContext()
 
-    offset = 0
-    cycles = 0
-    owner_chat_id: int | None = None
-    while max_cycles is None or cycles < max_cycles:
-        cycles += 1
-        for update in transport.get_updates(offset):
-            offset = update["update_id"] + 1
-            incoming = extract_incoming(update)
-            if incoming is None:
-                continue
-            owner_chat_id = incoming.chat_id  # личный инструмент — владелец один
-            reply = run_turn(runner, session_id, incoming.text, out=_Silent())
-            if reply:
-                transport.send_message(incoming.chat_id, reply)
-        _drain_due(queue, transport, owner_chat_id)
+    agent: BuiltAgent | None = None
+    if agent_config is not None:
+        agent = build_agent(
+            sessions, config=agent_config, gateway_client=gateway_client, queue=queue,
+            chat_id_provider=lambda: context.chat_id, tracer=tracer, channel=TELEGRAM_CHANNEL,
+        )
+        runner = agent.runner  # confirm не передаём: опасные команды в TG блокируются
+    else:
+        runner = default_runner_factory(sessions)
 
-
-def _drain_due(queue: TaskQueue, transport: TelegramTransport,
-               owner_chat_id: int | None) -> None:
-    """Забирает due-задачи: reminder (B2) → TG; прочие — no-op до B3/B4-исполнителей."""
-    for task in queue.claim_due():
-        if task.kind == REMINDER_KIND:
-            chat_id = task.payload.get("chat_id") or owner_chat_id
-            if chat_id is None:
-                queue.fail(task.id, "нет chat_id: пользователь ещё не писал боту")
-                continue
+    stop = threading.Event()
+    worker = threading.Thread(
+        target=run_deliverer,
+        args=(queue,),
+        kwargs={"sink": lambda task, text: _deliver(transport, queue, task, text),
+                "channel": TELEGRAM_CHANNEL, "poll_s": 1.0, "stop": stop},
+        daemon=True,
+    )
+    worker.start()
+    try:
+        offset = 0
+        cycles = 0
+        while max_cycles is None or cycles < max_cycles:
+            cycles += 1
             try:
-                process_task(task, queue, send=lambda text: transport.send_message(int(chat_id), text))
-            except Exception as exc:  # noqa: BLE001 — не роняем цикл бота
-                queue.fail(task.id, str(exc))
-        else:
-            queue.complete(task.id, result="no-op (исполнитель появится в B3/B4)")
+                updates = transport.get_updates(offset)
+            except (httpx.HTTPError, ValueError):  # сети нет — не роняем бота
+                time.sleep(3)
+                continue
+            for update in updates:
+                offset = update["update_id"] + 1
+                incoming = extract_incoming(update)
+                if incoming is None:
+                    continue
+                if owner_id is not None and incoming.chat_id != owner_id:
+                    continue
+                context.chat_id = incoming.chat_id  # личный инструмент — владелец один
+                _handle(runner, transport, session_id, incoming)
+    finally:
+        stop.set()
+        worker.join(timeout=5)
+        if agent is not None:
+            agent.close()
+
+
+def _handle(runner: Any, transport: TelegramTransport, session_id: str,
+            incoming: Incoming) -> None:
+    """Один ход: ответ агенту в чат; ошибка прогона — сообщением, а не молчанием."""
+    info: dict[str, Any] = {}
+    try:
+        reply = run_turn(runner, session_id, incoming.text, out=_Silent(), info=info)
+    except Exception as exc:  # noqa: BLE001 — один сбойный ход не роняет бота
+        reply = f"\u26A0 не удалось обработать сообщение: {type(exc).__name__}: {exc}"
+    if not reply and info.get("error"):
+        reply = f"\u26A0 ошибка: {info['error']}"
+    if reply:
+        transport.send_message(incoming.chat_id, reply)
+
+
+def _deliver(transport: TelegramTransport, queue: TaskQueue, task: Any, text: str) -> None:
+    chat_id = task.payload.get("chat_id")
+    if chat_id is None:
+        raise ValueError("напоминание канала telegram без chat_id")
+    transport.send_message(int(chat_id), f"{REMINDER_PREFIX}{text}")
 
 
 class _Silent:
@@ -120,7 +208,28 @@ class _Silent:
 
 
 def main(argv: list[str] | None = None) -> int:
-    run_bot()
+    parser = argparse.ArgumentParser(description="JobRadar Telegram-бот (H3)")
+    parser.add_argument("--db", default=None, help="путь к общей SQLite (память+очередь)")
+    parser.add_argument("--runner", choices=RUNNERS,
+                        default=os.environ.get("JOBRADAR_RUNNER", "echo"))
+    parser.add_argument("--workspace", default=None, help="рабочая папка агента")
+    parser.add_argument("--tier", default=None, choices=("cheap", "smart"))
+    parser.add_argument("--mcp", default=None, help="MCP-серверы через запятую или «none»")
+    args = parser.parse_args(argv)
+    if args.runner == "agent":
+        client = GatewayClient()
+        print(describe_gateway(client))
+        overrides: dict[str, Any] = {}
+        if args.workspace:
+            overrides["workspace_root"] = args.workspace
+        if args.tier:
+            overrides["tier"] = args.tier
+        mcp = None if args.mcp is None else ([] if args.mcp.strip().lower() == "none"
+                                             else args.mcp.split(","))
+        run_bot(args.db, agent_config=AgentConfig.from_env(mcp=mcp, **overrides),
+                gateway_client=client, tracer=Tracer())
+    else:
+        run_bot(args.db)
     return 0
 
 

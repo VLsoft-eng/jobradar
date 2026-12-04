@@ -74,6 +74,16 @@ class GatewayClient:
         self.ledger = ledger or SpendLedger()
         self._http = http  # для тестов (httpx.MockTransport); иначе ленивый общий
 
+    def list_models(self) -> list[str]:
+        """GET /v1/models — логические маршруты шлюза (готовность + режим)."""
+        try:
+            response = self._http_client().get("/v1/models")
+        except httpx.HTTPError as exc:
+            raise GatewayError(0, f"шлюз недоступен: {exc}") from exc
+        if response.status_code >= 400:
+            raise GatewayError(response.status_code, _error_text(response))
+        return [str(m.get("id")) for m in (response.json().get("data") or []) if m.get("id")]
+
     # -- публичный API ------------------------------------------------------
 
     def chat(

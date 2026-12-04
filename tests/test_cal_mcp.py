@@ -7,84 +7,20 @@
 from __future__ import annotations
 
 import json
-import os
-import socket
-import subprocess
 import sys
-import tempfile
-import time
 import unittest
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
-import httpx
-
 from agent_core.mcp_client import MCPStdioClient
 from platform_core.caldav.client import CalDAVClient, CalDAVError
+from platform_core.caldav.radicale_stand import RadicaleStand
 from platform_core.ics import build_ics
 
 REPO = Path(__file__).resolve().parents[1]
 CAL_MCP = REPO / "mcp" / "cal_mcp.py"
 
 USER, PASSWORD = "jobradar", "secret"
-
-
-def _free_port() -> int:
-    with socket.socket() as sock:
-        sock.bind(("127.0.0.1", 0))
-        return int(sock.getsockname()[1])
-
-
-class RadicaleStand:
-    """Radicale на эфемерном порту; calendar = /jobradar/personal/ (см. probe)."""
-
-    def __init__(self) -> None:
-        self.port = _free_port()
-        self.tmp = Path(tempfile.mkdtemp(prefix="radicale-"))
-        (self.tmp / "storage").mkdir()
-        (self.tmp / "users").write_text(f"{USER}:{PASSWORD}\n", encoding="utf-8")
-        win_tmp = self.tmp.as_posix()
-        (self.tmp / "config").write_text(
-            "[server]\n"
-            f"hosts = 127.0.0.1:{self.port}\n"
-            "[auth]\n"
-            "type = htpasswd\n"
-            f"htpasswd_filename = {win_tmp}/users\n"
-            "htpasswd_encryption = plain\n"
-            "[rights]\n"
-            "type = authenticated\n"
-            "[storage]\n"
-            "type = multifilesystem\n"
-            f"filesystem_folder = {win_tmp}/storage\n",
-            encoding="utf-8",
-        )
-        self.proc = subprocess.Popen(
-            [sys.executable, "-m", "radicale", "--config", str(self.tmp / "config")],
-            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
-        )
-        self._wait_health()
-        self.calendar_url = f"http://127.0.0.1:{self.port}/jobradar/personal/"
-
-    def _wait_health(self) -> None:
-        deadline = time.monotonic() + 20
-        while time.monotonic() < deadline:
-            try:
-                response = httpx.get(f"http://127.0.0.1:{self.port}/", timeout=2)
-                if response.status_code < 500:
-                    return
-            except httpx.HTTPError:
-                pass
-            if self.proc.poll() is not None:
-                raise RuntimeError("radicale упал при старте")
-            time.sleep(0.3)
-        raise RuntimeError("radicale не поднялся за 20 с")
-
-    def stop(self) -> None:
-        self.proc.terminate()
-        try:
-            self.proc.wait(timeout=10)
-        except subprocess.TimeoutExpired:
-            self.proc.kill()
 
 
 class ClientTest(unittest.TestCase):

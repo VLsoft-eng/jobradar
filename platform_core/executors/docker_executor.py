@@ -5,6 +5,10 @@ is an explicit volume mount of the workspace. Semantics per the frozen contract:
 hard timeout kills the container (exit_code = -1, timed_out), UTF-8 decode with
 replacement, 1 MB per-stream cap, ``\r`` stripped, non-zero exits never raise.
 
+``cwd`` (the core shell tool passes an absolute host path, jailed to the
+workspace) is mapped onto the mounted volume; anything outside the workspace is
+an error result.
+
 Extra sandbox knobs (config, not code): ``network_mode`` (default "none" —
 scrapers opt in explicitly in P11), memory/cpu caps, image.
 """
@@ -12,10 +16,9 @@ scrapers opt in explicitly in P11), memory/cpu caps, image.
 from __future__ import annotations
 
 import subprocess
-import threading
 import time
 import uuid
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 from typing import Callable, Optional
 
 from contracts.command_executor import CommandResult
@@ -65,7 +68,14 @@ class DockerCommandExecutor:
         env: Optional[dict] = None,
     ) -> CommandResult:
         timeout = float(timeout_s) if timeout_s else self.default_timeout_s
-        workdir = CONTAINER_WORKSPACE if not cwd else self._container_path(cwd)
+        started = time.monotonic()
+        try:
+            workdir = self._container_path(cwd)
+        except ValueError as exc:  # usage error: back to the model, never raise
+            return CommandResult(
+                exit_code=-1, stdout="", stderr=f"Error: {exc}", duration_ms=0,
+                backend=self.backend, timed_out=False,
+            )
         name = f"jobradar-sbx-{uuid.uuid4().hex[:10]}"
 
         argv = ["docker", "run", "--rm", "--name", name,
@@ -78,11 +88,10 @@ class DockerCommandExecutor:
             argv += ["-e", f"{key}={value}"]
         argv += [self.image, "bash", "-c", command]
 
-        started = time.monotonic()
         try:
             completed = self._runner(argv, timeout + 10.0)  # overhead for container setup
-            stdout = completed.stdout if isinstance(completed.stdout, str) else (completed.stdout or b"").decode("utf-8", errors="replace")
-            stderr = completed.stderr if isinstance(completed.stderr, str) else (completed.stderr or b"").decode("utf-8", errors="replace")
+            stdout = _decode(completed.stdout)
+            stderr = _decode(completed.stderr)
             exit_code = completed.returncode
             timed_out = False
         except subprocess.TimeoutExpired:
@@ -90,6 +99,8 @@ class DockerCommandExecutor:
             self._kill_runner(["docker", "kill", name], 10.0)
             stdout, stderr = "", f"timeout after {timeout}s (container killed)"
             exit_code, timed_out = -1, True
+        except OSError:  # docker CLI не найден и т. п. — infra failure
+            raise
 
         return CommandResult(
             exit_code=exit_code,
@@ -102,17 +113,48 @@ class DockerCommandExecutor:
 
     # -- internals ----------------------------------------------------------
 
-    def _container_path(self, cwd: str) -> str:
-        """cwd — путь внутри примонтированного volume; вылазки за /workspace — в объём."""
-        candidate = (CONTAINER_WORKSPACE + "/" + cwd.lstrip("/\\")) if not cwd.startswith(CONTAINER_WORKSPACE) else cwd
-        return candidate.replace("\\", "/")
+    def _container_path(self, cwd: Optional[str]) -> str:
+        """cwd → путь внутри контейнера.
+
+        Принимает: абсолютный путь хоста внутри воркспейса (так передаёт core
+        shell-тул), путь внутри volume (``/workspace/...``) и относительный путь.
+        Выход за пределы воркспейса — ValueError.
+        """
+        if not cwd:
+            return CONTAINER_WORKSPACE
+        if cwd.replace("\\", "/").startswith(CONTAINER_WORKSPACE):
+            return cwd.replace("\\", "/")
+        candidate = Path(cwd)
+        if candidate.is_absolute():
+            try:
+                rel = candidate.resolve().relative_to(self.workspace_root)
+            except ValueError as exc:
+                raise ValueError(
+                    f"cwd '{cwd}' вне воркспейса {self.workspace_root}"
+                ) from exc
+            rel_posix = rel.as_posix()
+        else:
+            rel_posix = PurePosixPath(candidate.as_posix())
+            if rel_posix.is_absolute() or ".." in rel_posix.parts:
+                raise ValueError(f"cwd '{cwd}' вне воркспейса")
+        if str(rel_posix) in {".", ""}:
+            return CONTAINER_WORKSPACE
+        return f"{CONTAINER_WORKSPACE}/{rel_posix}"
 
     def _cap(self, text: str) -> str:
         return text[: self.max_output]
 
     @staticmethod
-    def _subprocess_run(argv: list, timeout_s: float) -> "subprocess.CompletedProcess":
+    def _subprocess_run(argv: list, timeout_s: float) -> subprocess.CompletedProcess:
         return subprocess.run(argv, capture_output=True, timeout=timeout_s)
+
+
+def _decode(data: object) -> str:
+    if data is None:
+        return ""
+    if isinstance(data, str):
+        return data
+    return bytes(data).decode("utf-8", errors="replace")
 
 
 def daemon_available() -> bool:
