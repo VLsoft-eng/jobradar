@@ -27,7 +27,7 @@ tests/            # тесты всех компонентов (tests/agent_core
 ```bash
 cp .env.example .env    # заполни OPENAI_API_KEY -> живой GLM; пусто = мок без ключей
 ./run.sh --install      # один раз: глобальная команда `jobradar` из любого каталога
-jobradar                # pretty-CLI; jobradar --web -> браузер; jobradar --plain -> простой CLI
+jobradar                # pretty-CLI; jobradar --plain -> простой CLI
 ```
 
 ⚠️ На Windows `python3` — заглушка Microsoft Store; везде используй `python`.
