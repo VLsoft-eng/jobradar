@@ -54,6 +54,15 @@ try:  # опциональная зависимость: автодополне�
 except ImportError:  # pragma: no cover - fallback на голый input()
     PT_AVAILABLE = False
 
+try:  # опциональная зависимость: markdown-рендер ответов
+    from rich.console import Console
+    from rich.markdown import Markdown
+    from rich.text import Text
+
+    RICH_AVAILABLE = True
+except ImportError:  # pragma: no cover
+    RICH_AVAILABLE = False
+
 
 class SlashCompleter(Completer):
     """Подсказки слэш-команд при наборе: '/' -> все, '/e' -> exit."""
@@ -131,10 +140,11 @@ def render_event(event: dict, ansi: Ansi) -> str:
     return ""  # text_delta стримится отдельно
 
 
-def _spinner(stop: threading.Event, ansi: Ansi, label: str = "думает") -> None:
+def _spinner(stop: threading.Event, ansi: Ansi, label: dict | str = "думает") -> None:
     frames = itertools.cycle(SPINNER_FRAMES)
     while not stop.is_set():
-        sys.stdout.write("\r" + ansi.dim(f"{next(frames)} {label}…"))
+        text = label["text"] if isinstance(label, dict) else str(label)
+        sys.stdout.write("\r" + ansi.dim(f"{next(frames)} {text}…"))
         sys.stdout.flush()
         stop.wait(0.08)
     sys.stdout.write("\r\033[K")  # стереть строку спиннера
@@ -357,10 +367,12 @@ def run_pretty_repl(db: str | None = None, *, args: argparse.Namespace,
                 continue
 
         got_output = threading.Event()
+        label = {"text": "думает"}
         spinner_stop = threading.Event()
-        spinner = threading.Thread(target=_spinner, args=(spinner_stop, ansi), daemon=True)
+        spinner = threading.Thread(target=_spinner, args=(spinner_stop, ansi, label), daemon=True)
         if ansi.on:  # спиннер только в терминале: при пайпе не мусорим \r
             spinner.start()
+        console = Console() if RICH_AVAILABLE else None
 
         def wake() -> None:
             if not got_output.is_set():
@@ -369,32 +381,95 @@ def run_pretty_repl(db: str | None = None, *, args: argparse.Namespace,
                     spinner.join()
                 got_output.set()
 
-        in_text = False
+        def spin(label_text: str) -> None:
+            nonlocal spinner_stop, spinner
+            wake()
+            label["text"] = label_text
+            spinner_stop = threading.Event()
+            spinner = threading.Thread(target=_spinner, args=(spinner_stop, ansi, label), daemon=True)
+            if ansi.on:
+                spinner.start()
+
+        header_shown = False
+        answer_chunks: list[str] = []
+
+        def print_tool_started(event: dict) -> None:
+            args_shown = str(event.get("arguments", ""))
+            if len(args_shown) > 90:
+                args_shown = args_shown[:90] + "…"
+            if console:
+                line = Text()
+                line.append(f"⏺ {event.get('name', '')}", style="yellow")
+                line.append(f"({args_shown})", style="dim")
+                console.print(line)
+            else:
+                print(render_event(event, ansi))
+
+        def print_tool_finished(event: dict) -> None:
+            preview = str(event.get("result_preview", "")).replace("\n", " ")
+            if len(preview) > TRUNC:
+                preview = preview[:TRUNC] + "…"
+            ok = bool(event.get("ok"))
+            if console:
+                line = Text()
+                line.append("  ⎿ ", style="dim")
+                line.append(("✔ " if ok else "✖ ") + preview,
+                            style="green" if ok else "red")
+                console.print(line)
+            else:
+                paint = ansi.green if ok else ansi.red
+                print("  " + ansi.dim("⎿  ") + paint(("✔ " if ok else "✖ ") + preview))
+
         try:
             for event in built.runner.run(session_id, line):
-                if event.get("type") == "text_delta":
+                kind = event.get("type", "")
+                if kind == "tool_call_started":
                     wake()
-                    if not in_text:
-                        print(ansi.accent("● ") + ansi.dim("JobRadar"))
-                        in_text = True
-                    sys.stdout.write(event.get("text", ""))
-                    sys.stdout.flush()
-                    continue
-                wake()
-                rendered = render_event(event, ansi)
-                if rendered:
-                    if in_text:
-                        print()   # закрыть строку текста перед чипом
-                        in_text = False
-                    print(rendered)
-            if in_text:
-                print()
+                    if header_shown:
+                        print()
+                        header_shown = False
+                    print_tool_started(event)
+                    spin("думает")
+                elif kind == "tool_call_finished":
+                    wake()
+                    print_tool_finished(event)
+                    spin("думает")
+                elif kind == "text_delta":
+                    if not header_shown:
+                        wake()
+                        if console:
+                            console.print("⏺ JobRadar", style="bold blue")
+                        else:
+                            print(ansi.accent("● ") + ansi.dim("JobRadar"))
+                        header_shown = True
+                        spin("пишет")
+                    answer_chunks.append(event.get("text", ""))
+                elif kind == "error":
+                    wake()
+                    message = str(event.get("message", ""))
+                    if console:
+                        console.print(f"  ✗ ошибка: {message}", style="red")
+                    else:
+                        print("  " + ansi.red(f"✗ ошибка: {message}"))
+                elif kind == "run_finished":
+                    wake()
+                    answer = "".join(answer_chunks).strip()
+                    if answer:
+                        if console:
+                            console.print(Markdown(answer))
+                        else:
+                            print(answer)
+                    usage = event.get("usage") or {}
+                    tail = (f"  ⎿ итераций: {event.get('iterations', '?')} · "
+                            f"токены: {usage.get('prompt_tokens', '?')}+{usage.get('completion_tokens', '?')}")
+                    if console:
+                        console.print(tail, style="dim")
+                    else:
+                        print(ansi.dim(tail))
         except KeyboardInterrupt:
             print(ansi.dim("\n  ход прерван"))
         finally:
-            spinner_stop.set()
-            if spinner.ident is not None:
-                spinner.join()
+            wake()
             print()
 
 

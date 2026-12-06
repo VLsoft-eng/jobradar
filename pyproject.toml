@@ -8,6 +8,7 @@ dependencies = [
     "litellm[proxy]>=1.50",
     "pyyaml>=6",           # реестр источников extcal-mcp (B4)
     "prompt-toolkit>=3.0", # автодополнение слэш-команд в pretty-CLI
+    "rich>=13",            # markdown-рендер ответов в терминале
 ]
 
 [project.optional-dependencies]
