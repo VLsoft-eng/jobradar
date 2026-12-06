@@ -1,9 +1,13 @@
 # Конфиг LiteLLM-шлюза JobRadar — РЕАЛЬНЫЙ режим (H1, contracts/gateway.md).
 #
 # Запуск: litellm --config platform_core/gateway/litellm.config.yaml --port 4000
-# Требует env (любой OpenAI-совместимый провайдер):
-#   OPENAI_API_KEY   — ключ провайдера
-#   OPENAI_API_BASE  — (опц.) базовый URL провайдера, если не OpenAI напрямую
+#
+# ПРОВАЙДЕР: GLM (Z.AI) — OpenAI-совместимый API. Требует env:
+#   OPENAI_API_KEY   — ключ Z.AI (z.ai -> API Keys)
+#   OPENAI_API_BASE  — https://api.z.ai/api/paas/v4
+#
+# Смена провайдера = правка model_list ниже (модели openai/<имя> + api_base);
+# логические имена jobradar-* не меняются (contracts/gateway.md).
 #
 # Разработка/тесты без ключей: platform_core/gateway/litellm.mock.config.yaml
 # (python -m platform_core.gateway.run_gateway --mock).
@@ -11,20 +15,22 @@
 model_list:
   - model_name: jobradar-cheap        # классификация, скоринг, извлечение
     litellm_params:
-      model: openai/gpt-4o-mini
+      model: openai/glm-4.5-air
       api_key: os.environ/OPENAI_API_KEY
       api_base: os.environ/OPENAI_API_BASE
   - model_name: jobradar-smart        # генерация, сложные рассуждения
     litellm_params:
-      model: openai/gpt-4o
+      model: openai/glm-4.6
       api_key: os.environ/OPENAI_API_KEY
       api_base: os.environ/OPENAI_API_BASE
 
   - model_name: jobradar-embed        # эмбеддинги векторной памяти (H2)
     litellm_params:
-      model: openai/text-embedding-3-small
+      model: openai/embedding-3
       api_key: os.environ/OPENAI_API_KEY
       api_base: os.environ/OPENAI_API_BASE
+    # Если Z.AI не отдаёт embedding-3 на международном эндпоинте — впиши явно:
+    # api_base: https://open.bigmodel.cn/api/paas/v4 (и ключ bigmodel.cn).
 
 litellm_settings:
   drop_params: true                   # не падать на параметрах, которые модель не знает
