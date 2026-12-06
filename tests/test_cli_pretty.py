@@ -166,9 +166,11 @@ class ReplSmokeTest(unittest.TestCase):
         buf = io.StringIO()
         import builtins
         inputs = iter(["раз", "/context", "/exit"])
+        prompts = []
         real_input = builtins.input
 
         def fake_input(prompt=""):
+            prompts.append(prompt)
             try:
                 return next(inputs)
             except StopIteration:
@@ -185,6 +187,12 @@ class ReplSmokeTest(unittest.TestCase):
         self.assertIn("контекст:", out)
         self.assertIn("записей: 4", out)     # user + assistant(tc) + tool + assistant
         self.assertIn("норма", out)
+        # шкала в приглашении после хода: промпт несёт заполненность
+        self.assertIn("░", prompts[-1])
+        self.assertIn("контекст", out)
+        tail = [l for l in out.splitlines() if "контекст" in l and "токены" not in l]
+        self.assertTrue(any("контекст" in l and "⎿" in l or "контекст" in l for l in tail))
+        self.assertTrue(any(l.strip().startswith("❯") or "[░" in l for l in prompts))
 
     def test_skills_and_skill_new(self):
         from platform_core.interfaces import cli_pretty

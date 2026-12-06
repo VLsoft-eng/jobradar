@@ -95,13 +95,14 @@ class SlashCompleter(Completer):
                                  display=command, display_meta=description)
 
 
-def build_prompt_session(history_path: Path, skill_names_fn=None):
-    """PromptSession с автодополнением /команд + /скиллов и историей ввода."""
+def build_prompt_session(history_path: Path, skill_names_fn=None, bottom_toolbar=None):
+    """PromptSession с автодополнением /команд + /скиллов, историей и статус-строкой."""
     return PromptSession(
         message=PT_ANSI("\x1b[36m❯ \x1b[0m"),
         completer=SlashCompleter(skill_names_fn=skill_names_fn),
         complete_while_typing=True,
         history=FileHistory(str(history_path)),
+        bottom_toolbar=bottom_toolbar,
     )
 
 
@@ -330,6 +331,34 @@ def run_pretty_repl(db: str | None = None, *, args: argparse.Namespace,
     gateway = _unwrap_gateway(built.runner)
     skill_store = SkillStore(config.skills_dirs)
 
+    # статус-строка: шкала контекста + сессия/тир; пересчитывается на каждый промпт
+    max_tokens = config.compaction_max_tokens or 200_000
+    keep_recent = config.compaction_keep_recent
+
+    def context_gauge() -> str:
+        report = context_report(sessions.get_messages(session_id),
+                                max_tokens=max_tokens, keep_recent=keep_recent)
+        percent = int(min(report["percent"], 100))
+        filled = percent // 10
+        bar = "█" * filled + "░" * (10 - filled)
+        color = "32" if percent < 60 else ("33" if percent < 85 else "31")
+        gauge = ansi._c(color, f"[{bar}] {percent}% ({report['total_tokens']}/{max_tokens})")
+        return gauge + ansi.dim(f" · сессия {session_id[:8]} · tier {current_tier} · /help")
+
+    def bottom_toolbar() -> str:
+        if PT_AVAILABLE:
+            return PT_ANSI(context_gauge())
+        return context_gauge()
+
+    def context_gauge_short() -> str:
+        report = context_report(sessions.get_messages(session_id),
+                                max_tokens=max_tokens, keep_recent=keep_recent)
+        percent = int(min(report["percent"], 100))
+        filled = percent // 10
+        bar = "█" * filled + "░" * (10 - filled)
+        color = "32" if percent < 60 else ("33" if percent < 85 else "31")
+        return ansi._c(color, f"[{bar}] {percent}%")
+
     # агент умеет создавать скиллы: тул skill_save пишет SKILL.md (hot-reload)
     if built.registry is not None and config.skills_dirs:
         built.registry.register(
@@ -361,6 +390,7 @@ def run_pretty_repl(db: str | None = None, *, args: argparse.Namespace,
                 history_dir / "cli_history.txt",
                 skill_names_fn=lambda: [(s.name, s.description or "")
                                         for s in skill_store.list()],
+                bottom_toolbar=bottom_toolbar,
             )
         except OSError:
             pt = None
@@ -379,7 +409,7 @@ def run_pretty_repl(db: str | None = None, *, args: argparse.Namespace,
             if pt is not None:
                 line = pt.prompt().strip()
             else:
-                line = input(ansi.cyan("❯ ") if ansi.on else "> ").strip()
+                line = input(ansi.cyan("❯ ") + ansi.dim(context_gauge_short()) + " ").strip()
         except EOFError:
             print(ansi.dim("\nдо встречи!"))
             return 0
@@ -621,9 +651,11 @@ def run_pretty_repl(db: str | None = None, *, args: argparse.Namespace,
                     tail = (f"  ⎿ итераций: {event.get('iterations', '?')} · "
                             f"токены: {usage.get('prompt_tokens', '?')}+{usage.get('completion_tokens', '?')}")
                     if console:
-                        console.print(tail, style="dim")
+                        report = context_report(sessions.get_messages(session_id),
+                                                max_tokens=max_tokens, keep_recent=keep_recent)
+                        console.print(tail + f" · контекст {report['percent']}%", style="dim")
                     else:
-                        print(ansi.dim(tail))
+                        print(ansi.dim(tail + " · " + context_gauge_short()))
         except KeyboardInterrupt:
             print(ansi.dim("\n  ход прерван"))
         finally:
