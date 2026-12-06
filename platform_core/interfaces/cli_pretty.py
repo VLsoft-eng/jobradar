@@ -366,7 +366,6 @@ def run_pretty_repl(db: str | None = None, *, args: argparse.Namespace,
                 print(ansi.red("  ход прерван: без шлюза модель недоступна"))
                 continue
 
-        got_output = threading.Event()
         label = {"text": "думает"}
         spinner_stop = threading.Event()
         spinner = threading.Thread(target=_spinner, args=(spinner_stop, ansi, label), daemon=True)
@@ -375,15 +374,14 @@ def run_pretty_repl(db: str | None = None, *, args: argparse.Namespace,
         console = Console() if RICH_AVAILABLE else None
 
         def wake() -> None:
-            if not got_output.is_set():
-                spinner_stop.set()
-                if spinner.ident is not None:
-                    spinner.join()
-                got_output.set()
+            # без защёлки: спиннер может перезапускаться (думает -> пишет),
+            # каждый wake обязан глушить АКТУАЛЬНЫЙ поток
+            spinner_stop.set()
+            if spinner.ident is not None:
+                spinner.join()
 
         def spin(label_text: str) -> None:
             nonlocal spinner_stop, spinner
-            wake()
             label["text"] = label_text
             spinner_stop = threading.Event()
             spinner = threading.Thread(target=_spinner, args=(spinner_stop, ansi, label), daemon=True)
