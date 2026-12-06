@@ -38,8 +38,10 @@ class SkillStore:
         return [s.name for s in self.list()]
 
     def get(self, name: str) -> Optional[Skill]:
+        """Поиск по имени без учёта регистра (пользователь пишет как угодно)."""
+        want = name.strip().lower()
         for skill in self.list():
-            if skill.name == name:
+            if skill.name.lower() == want:
                 return skill
         return None
 

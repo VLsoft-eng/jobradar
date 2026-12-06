@@ -47,6 +47,14 @@ class SlashCompleterTest(unittest.TestCase):
     def test_plain_text_no_completion(self):
         self.assertEqual(self._texts("привет, агент"), [])
 
+    def test_skill_names_included_dynamically(self):
+        completer = SlashCompleter(skill_names_fn=lambda: [("greet", "поприветствовать"),
+                                                           ("penis", "тест")])
+        texts = [c.text for c in completer.get_completions(Document("/g"), None)]
+        self.assertEqual(texts, ["/greet"])
+        texts = [c.text for c in completer.get_completions(Document("/p"), None)]
+        self.assertEqual(texts, ["/penis"])
+
 
 def render(event: dict, ansi: Ansi | None = None) -> str:
     return render_event(event, ansi or Ansi(enabled=False))
@@ -162,6 +170,64 @@ class ReplSmokeTest(unittest.TestCase):
         self.assertIn("скиллы (6):", out)
         self.assertIn("morning-plan — TODO", out)
         self.assertIn("load_skill", out)
+
+
+class SlashSkillInvocationTest(unittest.TestCase):
+    """/<имя-скилла> args = явный вызов скилла, регистронезависимо."""
+
+    class FakeGatewayClient:
+        def __init__(self):
+            self.messages = []
+
+        def chat(self, messages, *, tier="cheap", tools=None, temperature=None,
+                 max_tokens=None, skill=None):
+            self.messages.append(messages)
+            from platform_core.gateway.client import ChatResult, Usage as GWUsage
+            return ChatResult(content="ок, скилл применён", tool_calls=[],
+                              finish_reason="stop", model="jobradar-mock",
+                              usage=GWUsage(1, 1, 2), cost_usd=0.0, latency_ms=1)
+
+    def test_slash_name_invokes_skill_case_insensitive(self):
+        from platform_core.interfaces import cli_pretty
+
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        skills_dir = Path(tmp.name) / "skills"
+        cli_pretty.SkillStore  # noqa: F821 - проверка доступности через модуль
+        from agent_core.skills.store import SkillStore
+        store = SkillStore([skills_dir])
+        store.save("greet", "поприветствовать пользователя",
+                   "Ответь одной фразой: привет, {имя}")
+
+        fake_gw = self.FakeGatewayClient()
+        args = cli_pretty.build_parser().parse_args([
+            "--no-color", "--no-trace", "--mcp", "none", "--no-reminders",
+            "--skills-dir", str(skills_dir),
+        ])
+        buf = io.StringIO()
+        import builtins
+        inputs = iter(["/GREET мир", "/exit"])
+        real_input = builtins.input
+
+        def fake_input(prompt=""):
+            try:
+                return next(inputs)
+            except StopIteration:
+                return "/exit"
+
+        builtins.input = fake_input
+        try:
+            with redirect_stdout(buf):
+                cli_pretty.run_pretty_repl(":memory:", args=args, gateway_client=fake_gw)
+        finally:
+            builtins.input = real_input
+
+        out = buf.getvalue()
+        self.assertIn("ок, скилл применён", out)               # финал от фейк-модели
+        # модели ушло трансформированное сообщение (скилл + аргументы), регистр смягчён
+        sent = fake_gw.messages[0][-1]["content"]
+        self.assertIn("Примени скилл greet", sent)
+        self.assertIn("мир", sent)
 
 
 if __name__ == "__main__":

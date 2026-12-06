@@ -68,23 +68,37 @@ except ImportError:  # pragma: no cover
 
 
 class SlashCompleter(Completer):
-    """Подсказки слэш-команд при наборе: '/' -> все, '/e' -> exit."""
+    """Подсказки при наборе: '/' -> команды + установленные скиллы, '/e' -> exit.
+
+    ``skill_names_fn`` — свежий список скиллов (имя, описание): новый скилл
+    появляется в автодополнении сразу, без перезапуска.
+    """
+
+    def __init__(self, skill_names_fn=None) -> None:
+        self.skill_names_fn = skill_names_fn
 
     def get_completions(self, document, complete_event):
         text = document.text_before_cursor
         if not text.startswith("/"):
             return
-        for command, description in SLASH_COMMANDS.items():
+        entries: list = list(SLASH_COMMANDS.items())
+        if self.skill_names_fn:
+            try:
+                for name, description in self.skill_names_fn():
+                    entries.append((f"/{name}", description or "скилл"))
+            except Exception:  # noqa: BLE001 - подсказки не должны ронять ввод
+                pass
+        for command, description in entries:
             if command.startswith(text) and command != text:
                 yield Completion(command, start_position=-len(text),
                                  display=command, display_meta=description)
 
 
-def build_prompt_session(history_path: Path):
-    """PromptSession с автодополнением /команд и персистентной историей ввода."""
+def build_prompt_session(history_path: Path, skill_names_fn=None):
+    """PromptSession с автодополнением /команд + /скиллов и историей ввода."""
     return PromptSession(
         message=PT_ANSI("\x1b[36m❯ \x1b[0m"),
-        completer=SlashCompleter(),
+        completer=SlashCompleter(skill_names_fn=skill_names_fn),
         complete_while_typing=True,
         history=FileHistory(str(history_path)),
     )
@@ -304,7 +318,11 @@ def run_pretty_repl(db: str | None = None, *, args: argparse.Namespace,
         try:
             history_dir = Path(db).parent if db != ":memory:" else Path(".")
             history_dir.mkdir(parents=True, exist_ok=True)
-            pt = build_prompt_session(history_dir / "cli_history.txt")
+            pt = build_prompt_session(
+                history_dir / "cli_history.txt",
+                skill_names_fn=lambda: [(s.name, s.description or "")
+                                        for s in skill_store.list()],
+            )
         except OSError:
             pt = None
 
@@ -422,8 +440,16 @@ def run_pretty_repl(db: str | None = None, *, args: argparse.Namespace,
                 print("  " + ansi.red("у текущего gateway нет переключения тира"))
             continue
         if low.startswith("/"):
-            print(ansi.red(f"  неизвестная команда: {line} (см. /help)"))
-            continue
+            # /<имя-скилла> [аргументы] = явно вызвать скилл (как команды в Claude Code)
+            parts = line[1:].split(None, 1)
+            token = parts[0].lower() if parts else ""
+            skill = skill_store.get(token) if token else None
+            if skill is None:
+                print(ansi.red(f"  неизвестная команда: {line} (см. /help)"))
+                continue
+            rest = parts[1] if len(parts) > 1 else ""
+            line = f"Примени скилл {skill.name}" + (f": {rest}" if rest else "")
+            low = line.lower()
 
         # вопрос уже виден в терминале у промпта ❯ — повторный echo не печатаем
 
