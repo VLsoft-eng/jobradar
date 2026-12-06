@@ -437,7 +437,8 @@ def run_pretty_repl(db: str | None = None, *, args: argparse.Namespace,
             continue
         if low == "/context":
             entries = sessions.get_messages(session_id)
-            report = context_report(entries, max_tokens=8000, keep_recent=6)
+            report = context_report(entries, max_tokens=config.compaction_max_tokens or 200_000,
+                                    keep_recent=config.compaction_keep_recent)
             percent = int(min(report["percent"], 100))
             filled = percent // 10
             bar = "█" * filled + "░" * (10 - filled)
@@ -454,7 +455,8 @@ def run_pretty_repl(db: str | None = None, *, args: argparse.Namespace,
                 console.print(f"  записей: {report['entries']} ({roles})", style="dim")
                 summary = "да" if report["has_summary"] else "нет"
                 console.print(f"  сводка в транскрипте: {summary} · оценка ~4 символа/токен · "
-                              "ручное сжатие: /compact", style="dim")
+                              "ручное сжатие: /compact · окно модели (GLM-5.3): ~1M токенов — "
+                              "порог выше = реже сжатие", style="dim")
             else:
                 print(f"  контекст: {report['total_tokens']} / {report['max_tokens']} токенов "
                       f"({report['percent']}%) [{bar}] {state}")

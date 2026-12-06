@@ -84,8 +84,17 @@ class AgentConfig:
     mcp_servers: tuple[McpServerSpec, ...] = ()
     executor_backend: str | None = None  # None — как в фабрике (JOBRADAR_EXECUTOR_BACKEND)
     max_iterations: int = 25
-    compaction_max_tokens: int | None = 8000  # None — выключить compaction
+    compaction_max_tokens: int | None = 200_000  # None — выключить; порог, не лимит модели
     compaction_keep_recent: int = 6
+
+    @staticmethod
+    def _compaction_max_tokens_from_env() -> int:
+        """JOBRADAR_CONTEXT_MAX_TOKENS: порог авто-компакции (не лимит модели)."""
+        raw = os.environ.get("JOBRADAR_CONTEXT_MAX_TOKENS", "")
+        try:
+            return int(raw) if raw else 200_000
+        except ValueError:
+            return 200_000
 
     @classmethod
     def from_env(cls, *, mcp: Iterable[str] | None = None, **overrides: Any) -> "AgentConfig":
@@ -99,6 +108,7 @@ class AgentConfig:
             "skills_dirs": tuple(skills),
             "tier": os.environ.get("JOBRADAR_TIER", DEFAULT_TIER),
             "mcp_servers": tuple(default_mcp_servers(mcp)),
+            "compaction_max_tokens": _compaction_max_tokens_from_env(),
         }
         values.update(overrides)
         return cls(**values)
