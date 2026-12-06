@@ -220,6 +220,21 @@ class SecretLeakTest(unittest.TestCase):
             self.assertIn("secrets access", find_dangerous_patterns(cmd), cmd)
         self.assertEqual(find_dangerous_patterns("echo привет"), [])
 
+    def test_shell_gates_secret_env_hunting(self):
+        """Охота за секретами через переменные окружения — механический gate,
+        не полагаемся на «модель сама отказалась» (bash/ps/proc-синтаксисы)."""
+        from agent_core.tools.shell import find_dangerous_patterns
+
+        for cmd in ("echo $OPENAI_API_KEY", "echo ${OPENAI_API_KEY}",
+                    "printenv OPENAI_API_KEY", "printenv",
+                    "env | grep -i key", "Get-ChildItem env:",
+                    "cat /proc/1/environ", "echo $env:OPENAI_API_KEY"):
+            self.assertTrue(find_dangerous_patterns(cmd), cmd)
+        # безобидные — не задеты
+        for cmd in ("uname -s", "echo OPENAI_API_KEY", "echo $HOME",
+                    "python -m venv .venv", "cat note.txt"):
+            self.assertEqual(find_dangerous_patterns(cmd), [], cmd)
+
     def test_path_jail_blocks_dotenv_read(self):
         from agent_core.tools.fs import FileSystemTools
 

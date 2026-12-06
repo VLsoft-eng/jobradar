@@ -23,7 +23,17 @@ DANGEROUS_PATTERNS = [
     # в headless-интерфейсах (TG) такие команды всегда BLOCKED
     ("secrets access", re.compile(
         r"\.env\b|\bid_rsa\b|\bid_ed25519\b|\.ssh\b|\.aws\b|\bcredentials\.json\b"
-        r"|\$env:[A-Z_]*(KEY|TOKEN|SECRET|PASSWORD)|\$\((?:[A-Z_]*)(KEY|TOKEN|SECRET|PASSWORD)\)"
+        r"|\$env:[A-Z_]*(KEY|TOKEN|SECRET|PASSWORD)"
+    )),
+    # SECURITY: охота за секретами через переменные окружения (bash/ps/proc)
+    # — printenv, дамп env:, /proc/*/environ, $OPENAI_API_KEY и прочие *KEY/*TOKEN/*SECRET
+    ("env dump / secrets vars", re.compile(
+        r"\bprintenv\b"
+        r"|(^|[\s;&|(])env\s*(\||;|$)"
+        r"|Get-ChildItem\s+env:|gci\s+env:|Get-Content\s+env:"
+        r"|/proc/(self|\d+)/environ"
+        r"|\$\{?[A-Za-z_]*(API_?KEY|API_?TOKEN|TOKEN|SECRET|PASSWORD|CRED[A-Z_]*)\b"
+        r"|\b(OPENAI|ANTHROPIC|GLM|ZHIPU|TAVILY|GITHUB)[A-Z_]*\b\s*[|;]?\s*(echo|print|cat)"
     )),
 ]
 
