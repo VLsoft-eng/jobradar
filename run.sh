@@ -22,9 +22,31 @@ for arg in "$@"; do
     --real)  MODE="real" ;;
     --web)   WEB=1 ;;
     --plain) PLAIN=1 ;;
+    --install) MODE="install" ;;
     *) CLI_ARGS+=("$arg") ;;
   esac
 done
+
+# --install: глобальная команда `jobradar` из любого каталога (обёртка в PATH)
+if [ "$MODE" = "install" ]; then
+  REPO_DIR="$(pwd)"
+  INST=""
+  for d in /opt/homebrew/bin /usr/local/bin "$HOME/.local/bin"; do
+    [ -d "$d" ] || mkdir -p "$d" 2>/dev/null || continue
+    if [ -w "$d" ]; then INST="$d"; break; fi
+  done
+  if [ -z "$INST" ]; then
+    echo "run.sh: не нашёл записываемый каталог в PATH (/opt/homebrew/bin, /usr/local/bin, ~/.local/bin)"
+    exit 1
+  fi
+  printf '#!/bin/bash\nexec "%s/run.sh" "$@"\n' "$REPO_DIR" > "$INST/jobradar"
+  chmod +x "$INST/jobradar"
+  echo "установлено: $INST/jobradar"
+  echo "репозиторий: $REPO_DIR"
+  echo "проверь из любого каталога: cd /tmp && jobradar --help"
+  echo "  (если shell не видит команду — rehash / перезапусти терминал)"
+  exit 0
+fi
 
 # --- настройки: .env (если есть) -> дефолты --------------------------------
 if [ -f .env ]; then
