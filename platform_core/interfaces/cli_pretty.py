@@ -234,8 +234,7 @@ def run_pretty_repl(db: str | None = None, *, args: argparse.Namespace,
             print(ansi.red(f"  неизвестная команда: {line} (см. /help)"))
             continue
 
-        print(ansi.bold(ansi.cyan("❯ ")) + ansi.bold(line))
-
+        # вопрос уже виден в терминале у промпта ❯ — повторный echo не печатаем
         got_output = threading.Event()
         spinner_stop = threading.Event()
         spinner = threading.Thread(target=_spinner, args=(spinner_stop, ansi), daemon=True)
