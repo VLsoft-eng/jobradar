@@ -102,7 +102,7 @@ class DockerCommandExecutor:
             except (subprocess.TimeoutExpired, OSError):
                 pass
             stdout, stderr = "", (f"timeout after {timeout}s (container killed)"
-                                  if not self._engine_suspect()
+                                  if not _engine_suspect()
                                   else f"timeout after {timeout}s; docker-движок не отвечает — "
                                        "перезапустите Docker Desktop")
             exit_code, timed_out = -1, True
