@@ -234,6 +234,8 @@ def _load_env_file(path: Path) -> None:
             value = value[1:-1]
         else:
             value = value.split(" #")[0].strip()
+        if not value:
+            continue  # пусто в .env = «не задано» → действует dev-дефолт, а не пустая строка
         os.environ.setdefault(key, value)
 
 

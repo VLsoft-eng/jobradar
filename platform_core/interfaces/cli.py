@@ -226,6 +226,11 @@ def config_from_args(args: argparse.Namespace) -> AgentConfig:
 
 
 def main(argv: list[str] | None = None) -> int:
+    from .cli_pretty import _load_env_file  # лениво: cli_pretty сам импортирует .cli
+
+    _load_env_file(default_db_path().parent.parent / ".env")
+    # dev-дефолт как в run.sh/pretty: чтобы plain CLI ходил в шлюз без ручных экспортов
+    os.environ.setdefault("JOBRAWARD_GATEWAY_KEY", "sk-jobradar-local")
     args = build_arg_parser().parse_args(argv)
     for stream in (sys.stdout, sys.stderr):  # вывод в файл/пайп на Windows — не падать на юникоде
         if hasattr(stream, "reconfigure"):
