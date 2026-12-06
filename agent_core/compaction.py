@@ -87,6 +87,35 @@ def compact_session(
     }
 
 
+def context_report(
+    entries: List[Dict[str, Any]],
+    *,
+    max_tokens: int = 8000,
+    keep_recent: int = 6,
+) -> Dict[str, Any]:
+    """Заполненность контекстного окна сессии (для /context и тестов).
+
+    Оценка токенов — эвристика ~4 символа/токен (см. estimate_tokens).
+    """
+    by_role: Dict[str, int] = {}
+    total = 0
+    for entry in entries:
+        tokens = entry_tokens(entry)
+        total += tokens
+        role = entry.get("role", "?")
+        by_role[role] = by_role.get(role, 0) + tokens
+    return {
+        "total_tokens": total,
+        "max_tokens": max_tokens,
+        "percent": round(total / max_tokens * 100, 1) if max_tokens else 0.0,
+        "entries": len(entries),
+        "by_role": by_role,
+        "has_summary": any((e.get("meta") or {}).get("summary") for e in entries),
+        "would_compact": total > max_tokens and len(entries) > keep_recent,
+        "keep_recent": keep_recent,
+    }
+
+
 def make_compactor(gateway, **kwargs) -> Callable[[Any, str], Optional[Dict[str, Any]]]:
     """Factory for the runner: ``compactor(store, session_id) -> stats | None``."""
 

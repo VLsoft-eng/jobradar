@@ -25,7 +25,7 @@ from platform_core.interfaces.context import default_db_path, shared_session
 from platform_core.interfaces.task_queue import TaskQueue
 from platform_core.memory.session_store import SQLiteSessionStore
 
-from agent_core.compaction import compact_session
+from agent_core.compaction import compact_session, context_report
 from agent_core.llm.gateway_adapter import GatewayLLMGateway
 from agent_core.skills.store import SkillStore
 
@@ -39,6 +39,7 @@ SLASH_COMMANDS = {
     "/tools": "какие тулы подключены",
     "/skills": "установленные скиллы",
     "/skill-new": "каркас нового скилла: /skill-new <name>",
+    "/context": "заполненность контекстного окна",
     "/history": "транскрипт текущей сессии",
     "/tasks": "очередь задач (напоминания и др.)",
     "/new": "новая сессия (текущая сохраняется)",
@@ -188,6 +189,7 @@ HELP = """\
   /tools            — какие тулы подключены
   /skills           — установленные скиллы (имя · описание · файл)
   /skill-new <name> — каркас нового скилла (затем заполни SKILL.md или попроси агента)
+  /context          — заполненность контекстного окна текущей сессии
   /history          — транскрипт текущей сессии
   /tasks            — очередь задач (напоминания и др.)
   /new              — новая сессия (текущая сохраняется)
@@ -300,6 +302,7 @@ def _terminate_tree(proc: "subprocess.Popen") -> None:
 def run_pretty_repl(db: str | None = None, *, args: argparse.Namespace,
                     gateway_client: Any = None) -> int:
     ansi = Ansi(sys.stdout.isatty() and not args.no_color)
+    console = Console() if RICH_AVAILABLE else None
     if ansi.on:
         sys.stdout.write("\033[2J\033[H")   # чистый экран: прошлое остаётся в скроллбеке
         sys.stdout.flush()
@@ -432,6 +435,32 @@ def run_pretty_repl(db: str | None = None, *, args: argparse.Namespace,
             print("  " + ansi.dim("заполни description и шаги — скилл сразу появится "
                                   "в /skills и в каталоге агента"))
             continue
+        if low == "/context":
+            entries = sessions.get_messages(session_id)
+            report = context_report(entries, max_tokens=8000, keep_recent=6)
+            percent = int(min(report["percent"], 100))
+            filled = percent // 10
+            bar = "█" * filled + "░" * (10 - filled)
+            style = "green" if percent < 60 else ("yellow" if percent < 85 else "red")
+            state = ("превышен порог — авто-компакция при следующем ходе"
+                     if report["would_compact"] else
+                     ("близко к порогу" if percent >= 85 else "норма"))
+            roles = ", ".join(f"{role}: {tokens}"
+                              for role, tokens in sorted(report["by_role"].items()))
+            if console:
+                console.print(f"контекст: [bold]{report['total_tokens']}[/bold] / "
+                              f"{report['max_tokens']} токенов ({report['percent']}%)  "
+                              f"[{bar}] {state}", style=style)
+                console.print(f"  записей: {report['entries']} ({roles})", style="dim")
+                summary = "да" if report["has_summary"] else "нет"
+                console.print(f"  сводка в транскрипте: {summary} · оценка ~4 символа/токен · "
+                              "ручное сжатие: /compact", style="dim")
+            else:
+                print(f"  контекст: {report['total_tokens']} / {report['max_tokens']} токенов "
+                      f"({report['percent']}%) [{bar}] {state}")
+                print("  " + ansi.dim(f"записей: {report['entries']} ({roles}) · "
+                                      f"сводка: {'да' if report['has_summary'] else 'нет'}"))
+            continue
         if low == "/tasks":
             tasks = queue.list()
             if not tasks:
@@ -496,6 +525,7 @@ def run_pretty_repl(db: str | None = None, *, args: argparse.Namespace,
 
         label = {"text": "думает"}
         spinner_stop = threading.Event()
+        # console создан наверху функции (нужен и слэш-командам до первого хода)
         spinner = threading.Thread(target=_spinner, args=(spinner_stop, ansi, label), daemon=True)
         if ansi.on:  # спиннер только в терминале: при пайпе не мусорим \r
             spinner.start()

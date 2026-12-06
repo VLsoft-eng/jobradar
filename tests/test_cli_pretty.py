@@ -10,6 +10,29 @@ from pathlib import Path
 
 from platform_core.interfaces.cli_pretty import Ansi, SlashCompleter, render_event
 
+
+class FakeGatewayClient:
+    """GatewayClient-подобный фейк: ход = tool_call echo + текстовый финал."""
+
+    def __init__(self):
+        self.calls = 0
+
+    def chat(self, messages, *, tier="cheap", tools=None, temperature=None,
+             max_tokens=None, skill=None):
+        self.calls += 1
+        from platform_core.gateway.client import ChatResult, ToolCall as GWToolCall, Usage as GWUsage
+        if self.calls % 2 == 1:
+            return ChatResult(
+                content=None,
+                tool_calls=[GWToolCall(id="c1", name="echo", arguments='{"text": "hi"}')],
+                finish_reason="tool_calls", model="jobradar-mock",
+                usage=GWUsage(1, 1, 2), cost_usd=0.0, latency_ms=1,
+            )
+        return ChatResult(
+            content=f"ответ #{self.calls}", tool_calls=[], finish_reason="stop",
+            model="jobradar-mock", usage=GWUsage(1, 1, 2), cost_usd=0.0, latency_ms=1,
+        )
+
 try:
     from prompt_toolkit.document import Document
     PT = True
@@ -32,7 +55,8 @@ class SlashCompleterTest(unittest.TestCase):
         self.assertIn("/model", texts)
         self.assertIn("/skills", texts)
         self.assertIn("/skill-new", texts)
-        self.assertEqual(len(texts), 10)
+        self.assertIn("/context", texts)
+        self.assertEqual(len(texts), 11)
 
     def test_prefix_narrows(self):
         self.assertEqual(self._texts("/e"), ["/exit"])
@@ -132,6 +156,35 @@ class ReplSmokeTest(unittest.TestCase):
         self.assertEqual(code, 0)
         self.assertIn("/tools", buf.getvalue())
         self.assertIn("/history", buf.getvalue())
+
+    def test_context_command_after_turn(self):
+        from platform_core.interfaces import cli_pretty
+
+        args = cli_pretty.build_parser().parse_args(["--no-color", "--no-trace",
+                                                     "--mcp", "none", "--no-reminders"])
+        fake_gw = FakeGatewayClient()
+        buf = io.StringIO()
+        import builtins
+        inputs = iter(["раз", "/context", "/exit"])
+        real_input = builtins.input
+
+        def fake_input(prompt=""):
+            try:
+                return next(inputs)
+            except StopIteration:
+                return "/exit"
+
+        builtins.input = fake_input
+        try:
+            with redirect_stdout(buf):
+                cli_pretty.run_pretty_repl(":memory:", args=args, gateway_client=fake_gw)
+        finally:
+            builtins.input = real_input
+
+        out = buf.getvalue()
+        self.assertIn("контекст:", out)
+        self.assertIn("записей: 4", out)     # user + assistant(tc) + tool + assistant
+        self.assertIn("норма", out)
 
     def test_skills_and_skill_new(self):
         from platform_core.interfaces import cli_pretty

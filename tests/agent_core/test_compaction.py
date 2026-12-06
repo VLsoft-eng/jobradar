@@ -9,6 +9,7 @@ import unittest
 from agent_core.compaction import (
     SUMMARY_MARKER,
     compact_session,
+    context_report,
     entry_tokens,
     estimate_tokens,
     make_compactor,
@@ -125,3 +126,24 @@ class RunnerCompactionTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class ContextReportTest(unittest.TestCase):
+    def test_report_math_and_flags(self):
+        entries = [
+            {"role": "user", "content": "abcd" * 10, "meta": {}},                     # 10 токенов
+            {"role": "assistant", "content": "abcd" * 5, "meta": {"summary": True}},  # 5 + meta
+        ]
+        rep = context_report(entries, max_tokens=100, keep_recent=1)
+        self.assertEqual(rep["total_tokens"], 20)   # 10 + 5 контента + 5 за meta-JSON
+        self.assertEqual(rep["percent"], 20.0)
+        self.assertTrue(rep["has_summary"])
+        self.assertFalse(rep["would_compact"])   # ниже порога
+        self.assertEqual(rep["by_role"]["user"], 10)
+
+    def test_over_threshold_and_short_transcript(self):
+        big = [{"role": "user", "content": "x" * 200, "meta": {}},
+               {"role": "assistant", "content": "x" * 200, "meta": {}}]
+        self.assertTrue(context_report(big, max_tokens=99, keep_recent=1)["would_compact"])
+        # транскрипт короче keep_recent — компакция невозможна
+        self.assertFalse(context_report(big[:1], max_tokens=10, keep_recent=6)["would_compact"])
