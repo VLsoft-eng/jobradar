@@ -38,7 +38,9 @@ class FakeGatewayClient:
 
 class WebUiTest(unittest.TestCase):
     def setUp(self):
-        self._tmp = tempfile.TemporaryDirectory()
+        # WINDOWS: соединения SQLite web-приложения живут до конца процесса —
+        # cleanup временной папки на Windows падает (WinError 32), ошибки игнорируем
+        self._tmp = tempfile.TemporaryDirectory(ignore_cleanup_errors=True)
         tmp = Path(self._tmp.name)
         (tmp / "workspace").mkdir()
         sessions = SQLiteSessionStore(tmp / "db.sqlite3")
@@ -50,6 +52,7 @@ class WebUiTest(unittest.TestCase):
         self.client = TestClient(create_app(built, sessions))
 
     def tearDown(self):
+        self.client.close()
         self._tmp.cleanup()
 
     def _chat(self, message, session_id=None):
