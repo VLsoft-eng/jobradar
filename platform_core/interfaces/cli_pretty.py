@@ -104,6 +104,16 @@ HELP = """\
 """
 
 
+def _gateway_alive(timeout_s: float = 2.0) -> bool:
+    import urllib.request
+
+    try:
+        with urllib.request.urlopen("http://127.0.0.1:4000/health/liveliness", timeout=timeout_s) as r:
+            return r.status == 200
+    except Exception:  # noqa: BLE001 - любой сетевой сбой = шлюз недоступен
+        return False
+
+
 def run_pretty_repl(db: str | None = None, *, args: argparse.Namespace) -> int:
     ansi = Ansi(sys.stdout.isatty() and not args.no_color)
     db = db or default_db_path()
@@ -129,6 +139,8 @@ def run_pretty_repl(db: str | None = None, *, args: argparse.Namespace) -> int:
     print("  " + ansi.bold("JobRadar") + ansi.dim(
         f" · сессия {session_id[:8]} · tier={built.tier} · shell: {built.backend}"))
     print("  " + ansi.dim(f"тулов: {len(built.tools)} · скиллы: {', '.join(built.skills) or '—'}"))
+    if not _gateway_alive():
+        print("  " + ansi.red("⚠ шлюз не поднят — вызовы модели упадут. Выйди (/exit) и запусти ./run.sh"))
     print("  " + ansi.dim("/help — команды · текстом — просто говори агенту\n"))
 
     while True:
