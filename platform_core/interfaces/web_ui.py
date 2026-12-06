@@ -27,6 +27,8 @@ from platform_core.interfaces.context import default_db_path, shared_session
 from platform_core.interfaces.task_queue import TaskQueue
 from platform_core.memory.session_store import SQLiteSessionStore
 
+from agent_core.compaction import context_report
+
 STATIC_HTML = Path(__file__).resolve().parent / "web_static" / "index.html"
 
 
@@ -37,9 +39,12 @@ class ChatIn(BaseModel):
     session_id: str | None = None
 
 
-def create_app(built: Any, sessions: Any, *, source: str = "web") -> FastAPI:
+def create_app(built: Any, sessions: Any, *, source: str = "web",
+               max_tokens: int = 200_000, keep_recent: int = 6) -> FastAPI:
     """Собирает FastAPI-приложение вокруг собранного агента (инъекция для тестов)."""
     app = FastAPI(title="JobRadar Web UI")
+    app.state.max_tokens = max_tokens
+    app.state.keep_recent = keep_recent
     lock = threading.Lock()          # один ход агента одновременно
     app.state.turn_lock = lock       # наружу для тестов
     last_session = {"id": None}
@@ -61,6 +66,13 @@ def create_app(built: Any, sessions: Any, *, source: str = "web") -> FastAPI:
     @app.get("/api/history/{session_id}")
     def history(session_id: str) -> dict:
         return {"entries": sessions.get_messages(session_id)}
+
+    @app.get("/api/context")
+    def context(session_id: str | None = None) -> dict:
+        sid = session_id or last_session["id"] or shared_session(sessions, source)
+        entries = sessions.get_messages(sid)
+        report = context_report(entries, max_tokens=max_tokens, keep_recent=keep_recent)
+        return {"session_id": sid, **report}
 
     @app.post("/api/chat")
     def chat(body: ChatIn) -> StreamingResponse:
@@ -140,7 +152,8 @@ def main(argv: list[str] | None = None) -> int:
     )
 
     import uvicorn
-    app = create_app(built, sessions)
+    app = create_app(built, sessions, max_tokens=config.compaction_max_tokens or 200_000,
+                     keep_recent=config.compaction_keep_recent)
     print(f"[web] http://{args.host}:{args.port} · тулов: {len(built.tools)} · "
           f"скиллы: {', '.join(built.skills) or '—'} · MCP: {', '.join(built.mcp_attached) or '—'}")
     uvicorn.run(app, host=args.host, port=args.port, log_level="warning")

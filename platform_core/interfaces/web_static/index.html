@@ -38,7 +38,10 @@
 </style>
 </head>
 <body>
-<header><b>JobRadar · агент</b><span id="info">загрузка…</span></header>
+<header><b>JobRadar · агент</b><span id="info">загрузка…</span>
+  <span id="ctx" style="margin-left:auto; color:var(--ok); font-family:ui-monospace, Menlo, monospace;"
+        title="заполненность контекстного окна сессии (порог авто-компакции)">контекст: —</span>
+</header>
 <div id="chat"></div>
 <div class="status" id="status"></div>
 <footer>
@@ -55,6 +58,23 @@ fetch("/api/info").then(r => r.json()).then(i => {
   $("#info").textContent = `тулов: ${i.tools.length} · tier: ${i.tier} · shell: ${i.backend}`
     + (i.mcp.length ? ` · MCP: ${i.mcp.join(", ")}` : "");
 });
+
+async function refreshContext() {
+  try {
+    const q = sessionId ? "?session_id=" + encodeURIComponent(sessionId) : "";
+    const r = await fetch("/api/context" + q);
+    const rep = await r.json();
+    const percent = Math.min(rep.percent || 0, 100);
+    const filled = Math.round(percent / 10);
+    const bar = "█".repeat(filled) + "░".repeat(10 - filled);
+    const el = $("#ctx");
+    el.textContent = `контекст [${bar}] ${percent}% (${rep.total_tokens} / ${rep.max_tokens})`;
+    el.style.color = percent >= 85 ? "var(--err)" : (percent >= 60 ? "#d9a441" : "var(--ok)");
+    el.title = `записей: ${rep.entries} · сводка: ${rep.has_summary ? "есть" : "нет"} · `
+      + `авто-компакция: порог ${rep.max_tokens}, оставить ${rep.keep_recent}`;
+  } catch (e) { /* шкала не критична */ }
+}
+refreshContext();
 
 function addMsg(cls, text) {
   const el = document.createElement("div");
@@ -124,6 +144,7 @@ async function sendMsg() {
     addMsg("assistant err", "⚠ соединение потеряно: " + e);
   } finally {
     busy = false; send.disabled = false; input.focus();
+    refreshContext();
   }
 }
 send.onclick = sendMsg;

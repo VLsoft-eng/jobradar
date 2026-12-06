@@ -92,6 +92,19 @@ class WebUiTest(unittest.TestCase):
         self.assertIn("echo", info["tools"])
         self.assertIn("backend", info)
 
+    def test_context_endpoint_reflects_session(self):
+        # до хода: пусто (сессия создаётся лениво)
+        empty = self.client.get("/api/context").json()
+        self.assertEqual(empty["total_tokens"], 0)
+        self.assertEqual(empty["max_tokens"], 200_000)
+        # ход -> транскрипт наполнился
+        self._chat("раз")
+        rep = self.client.get("/api/context").json()
+        self.assertGreater(rep["total_tokens"], 0)
+        self.assertGreaterEqual(rep["entries"], 4)          # user + assistant + tool + assistant
+        self.assertFalse(rep["would_compact"])              # далеко от порога 200k
+        self.assertIn("percent", rep)
+
     def test_parallel_turn_rejected_with_409(self):
         # пока агент «отвечает» (lock захвачен), второй ход получает 409
         with self.client.app.state.turn_lock:
