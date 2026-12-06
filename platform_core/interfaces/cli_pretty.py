@@ -28,7 +28,6 @@ from platform_core.memory.session_store import SQLiteSessionStore
 from agent_core.compaction import compact_session, context_report
 from agent_core.llm.gateway_adapter import GatewayLLMGateway
 from agent_core.skills.store import SkillStore
-from agent_core.tools.fs import FileSystemTools
 
 SPINNER_FRAMES = "⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏"
 TRUNC = 160
@@ -337,22 +336,16 @@ def run_pretty_repl(db: str | None = None, *, args: argparse.Namespace,
     def shell_confirm(command: str, matches: list) -> bool:
         return access["mode"] == "full" or ConfirmInteractive(ansi)(command, matches)
 
-    workspace_root = Path(args.workspace) if args.workspace else default_db_path().parent / "workspace"
-    fs_tools = FileSystemTools(workspace_root)
-
-    def fs_gate(tool_name: str, fn):
-        def handler(arguments: dict) -> str:
-            if access["mode"] == "ask":
-                path = str(arguments.get("path", ""))
-                print(ansi.yellow(f"⚠ {tool_name}: агент изменит «{path}»"))
-                try:
-                    answer = input(ansi.yellow("  разрешить? [y/N] ")).strip().lower()
-                except (EOFError, KeyboardInterrupt):
-                    answer = ""
-                if answer not in ("y", "yes", "д", "да"):
-                    return f"BLOCKED: пользователь отклонил {tool_name} {path}"
-            return fn(arguments)
-        return handler
+    def fs_confirm(tool_name: str, path: str) -> bool:
+        # gate живёт в build_agent (единая точка); здесь только вопрос
+        if access["mode"] == "full":
+            return True
+        print(ansi.yellow(f"⚠ {tool_name}: агент изменит «{path}»"))
+        try:
+            answer = input(ansi.yellow("  разрешить? [y/N] ")).strip().lower()
+        except (EOFError, KeyboardInterrupt):
+            return False
+        return answer in ("y", "yes", "д", "да")
 
     from platform_core.observability.tracing import Tracer
     built = build_agent(
@@ -361,6 +354,7 @@ def run_pretty_repl(db: str | None = None, *, args: argparse.Namespace,
         gateway_client=gateway_client if gateway_client is not None else GatewayClient(),
         queue=queue,
         confirm=shell_confirm,
+        fs_confirm=fs_confirm,
         tracer=None if args.no_trace else Tracer(),
         channel="cli",
     )
@@ -369,17 +363,7 @@ def run_pretty_repl(db: str | None = None, *, args: argparse.Namespace,
     gateway = _unwrap_gateway(built.runner)
     skill_store = SkillStore(config.skills_dirs)
 
-    if built.registry is not None:
-        fs_wrapped = {
-            "write_file": lambda a: fs_tools.write(str(a.get("path", "")),
-                                                   str(a.get("content", ""))),
-            "edit_file": lambda a: fs_tools.edit(str(a.get("path", "")),
-                                                 str(a.get("old_string", "")),
-                                                 str(a.get("new_string", "")),
-                                                 replace_all=bool(a.get("replace_all", False))),
-        }
-        for fs_tool, fs_fn in fs_wrapped.items():
-            built.registry.replace(fs_tool, fs_gate(fs_tool, fs_fn))
+    # gate изменений файлов живёт в build_agent (fs_confirm выше) — без дублей
 
     # статус-строка: шкала контекста + сессия/тир; пересчитывается на каждый промпт
     max_tokens = config.compaction_max_tokens or 200_000
@@ -394,16 +378,30 @@ def run_pretty_repl(db: str | None = None, *, args: argparse.Namespace,
         color = "32" if percent < 60 else ("33" if percent < 85 else "31")
         return ansi._c(color, f"[{bar}] {percent}%")
 
-    # агент умеет создавать скиллы: тул skill_save пишет SKILL.md (hot-reload)
+    # агент умеет создавать скиллы: тул skill_save пишет SKILL.md (hot-reload).
+    # БЕЗОПАСНОСТЬ: skill_save — тоже запись файла (персистентное отравление
+    # будущих сессий), поэтому гейтится так же, как write/edit.
     if built.registry is not None and config.skills_dirs:
+        def _skill_save_handler(arguments: dict) -> str:
+            name = str(arguments.get("name", ""))
+            if access["mode"] != "full":
+                print(ansi.yellow(f"⚠ skill_save: агент создаст/изменит скилл «{name}»"))
+                try:
+                    if input(ansi.yellow("  разрешить? [y/N] ")).strip().lower() not in (
+                            "y", "yes", "д", "да"):
+                        return "BLOCKED: пользователь отклонил skill_save"
+                except (EOFError, KeyboardInterrupt):
+                    return "BLOCKED: пользователь отклонил skill_save"
+            return _skill_save_result(
+                skill_store.save(name, str(arguments.get("description", "")),
+                                 str(arguments.get("body", ""))))
+
         built.registry.register(
             "skill_save",
             "Создать или обновить скилл (SKILL.md). name — kebab-case; description — "
             "когда и зачем применять; body — пошаговая инструкция для агента. "
             "После сохранения скилл сразу доступен через load_skill.",
-            lambda a: _skill_save_result(
-                skill_store.save(str(a.get("name", "")), str(a.get("description", "")),
-                                 str(a.get("body", "")))),
+            _skill_save_handler,
             parameters={
                 "type": "object",
                 "properties": {

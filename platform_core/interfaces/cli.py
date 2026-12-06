@@ -83,6 +83,21 @@ def make_cli_confirm(input_fn: Callable[[str], str], out: Any) -> Callable[[str,
     return confirm
 
 
+def make_fs_ask(input_fn: Callable[[str], str], out: Any) -> Callable[[str, str], bool]:
+    """Подтверждение изменения файла вопросом в терминале (режим ask)."""
+
+    def ask(tool_name: str, path: str) -> bool:
+        out.write(f"\n[подтверждение] агент изменит «{path}» (тул {tool_name})\n")
+        out.write("  разрешить? [y/N] ")
+        out.flush()
+        try:
+            return input_fn("").strip().lower() in YES
+        except (EOFError, KeyboardInterrupt):
+            return False
+
+    return ask
+
+
 def describe_gateway(client: GatewayClient | None) -> str:
     """Строка состояния шлюза для баннера (и подсказка, если он не готов)."""
     if client is None:
@@ -113,7 +128,9 @@ def run_repl(db_path: Any = None, *, runner_factory: RunnerFactory | None = None
     if agent_config is not None:
         agent = build_agent(
             sessions, config=agent_config, gateway_client=gateway_client, queue=queue,
-            confirm=make_cli_confirm(input_fn, out), tracer=tracer, channel="local",
+            confirm=make_cli_confirm(input_fn, out),
+            fs_confirm=make_fs_ask(input_fn, out),
+            tracer=tracer, channel="local",
         )
         runner = agent.runner
         banner = agent.describe()

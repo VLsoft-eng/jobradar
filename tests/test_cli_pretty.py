@@ -196,7 +196,9 @@ class ReplSmokeTest(unittest.TestCase):
         """Две сессии: /resume показывает список, /resume 2 прыгает, история продолжается."""
         from platform_core.interfaces import cli_pretty
 
-        with tempfile.TemporaryDirectory() as tmp:
+        # WINDOWS: соединения SQLite живут до конца процесса — cleanup tmpdir
+        # падает WinError 32, ошибки игнорируем
+        with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp:
             db = str(Path(tmp) / "resume.sqlite3")
             args = cli_pretty.build_parser().parse_args([
                 "--db", db, "--no-color", "--no-trace", "--mcp", "none", "--no-reminders",
@@ -237,21 +239,17 @@ class ReplSmokeTest(unittest.TestCase):
             self.skipTest("prompt-toolkit не установлен")
         from platform_core.interfaces import cli_pretty
 
-        with tempfile.TemporaryDirectory() as tmp:
+        # WINDOWS: PromptSession() в не-консольном окружении (пайп/xterm) падает
+        # NoConsoleScreenBufferError — completer проверяем напрямую, без сессии
+        with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp:
             db = str(Path(tmp) / "c.sqlite3")
             sessions = __import__(
                 "platform_core.memory.session_store",
                 fromlist=["SQLiteSessionStore"]).SQLiteSessionStore(db)
             ids = [sessions.create_session() for _ in range(2)]
 
-            pt = cli_pretty.build_prompt_session(
-                Path(tmp) / "hist.txt",
-                resume_ids_fn=lambda: [s["session_id"] for s in sessions.list_sessions()],
-            )
-            completer = pt.completer if hasattr(pt, "completer") else None
-            # у PromptSession комплаер доступен через атрибут _completer
-            completer = getattr(pt, "_completer", None) or completer
-            self.assertIsNotNone(completer)
+            completer = cli_pretty.SlashCompleter(
+                resume_ids_fn=lambda: [s["session_id"] for s in sessions.list_sessions()])
             from prompt_toolkit.document import Document
             texts = [c.text for c in completer.get_completions(
                 Document("/resume "), None)]
