@@ -1,4 +1,4 @@
-"""Pretty-CLI: рендер событий (чистая функция) и слэш-команды."""
+"""Pretty-CLI: рендер событий (чистая функция), слэш-команды, автодополнение."""
 from __future__ import annotations
 
 import argparse
@@ -6,7 +6,42 @@ import io
 import unittest
 from contextlib import redirect_stdout
 
-from platform_core.interfaces.cli_pretty import Ansi, render_event
+from platform_core.interfaces.cli_pretty import Ansi, SlashCompleter, render_event
+
+try:
+    from prompt_toolkit.document import Document
+    PT = True
+except ImportError:
+    PT = False
+
+
+@unittest.skipUnless(PT, "prompt-toolkit не установлен")
+class SlashCompleterTest(unittest.TestCase):
+    def setUp(self):
+        self.completer = SlashCompleter()
+
+    def _texts(self, text):
+        return [c.text for c in self.completer.get_completions(Document(text), None)]
+
+    def test_slash_shows_all_commands(self):
+        texts = self._texts("/")
+        self.assertIn("/help", texts)
+        self.assertIn("/exit", texts)
+        self.assertIn("/model", texts)
+        self.assertEqual(len(texts), 8)
+
+    def test_prefix_narrows(self):
+        self.assertEqual(self._texts("/e"), ["/exit"])
+
+    def test_model_shows_meta(self):
+        completions = list(self.completer.get_completions(Document("/model"), None))
+        self.assertEqual(completions, [])  # точное совпадение — не предлагаем себя же
+        partial = list(self.completer.get_completions(Document("/mod"), None))
+        self.assertEqual([c.text for c in partial], ["/model"])
+        self.assertIn("тир", str(partial[0].display_meta or ""))
+
+    def test_plain_text_no_completion(self):
+        self.assertEqual(self._texts("привет, агент"), [])
 
 
 def render(event: dict, ansi: Ansi | None = None) -> str:

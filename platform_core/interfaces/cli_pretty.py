@@ -32,6 +32,51 @@ SPINNER_FRAMES = "⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏"
 TRUNC = 160
 TIERS = ("cheap", "smart")
 
+#: слэш-команды оболочки: имя -> описание (для /help и автодополнения)
+SLASH_COMMANDS = {
+    "/help": "список команд",
+    "/tools": "какие тулы подключены",
+    "/history": "транскрипт текущей сессии",
+    "/tasks": "очередь задач (напоминания и др.)",
+    "/new": "новая сессия (текущая сохраняется)",
+    "/compact": "сжать историю через модель",
+    "/model": "тир модели: cheap (5.3-flash) | smart (5.3)",
+    "/exit": "выход",
+}
+
+try:  # опциональная зависимость: автодополнение и история ввода в tty
+    from prompt_toolkit import PromptSession
+    from prompt_toolkit.completion import Completion, Completer
+    from prompt_toolkit.formatted_text import ANSI as PT_ANSI
+    from prompt_toolkit.history import FileHistory
+
+    PT_AVAILABLE = True
+except ImportError:  # pragma: no cover - fallback на голый input()
+    PT_AVAILABLE = False
+
+
+class SlashCompleter(Completer):
+    """Подсказки слэш-команд при наборе: '/' -> все, '/e' -> exit."""
+
+    def get_completions(self, document, complete_event):
+        text = document.text_before_cursor
+        if not text.startswith("/"):
+            return
+        for command, description in SLASH_COMMANDS.items():
+            if command.startswith(text) and command != text:
+                yield Completion(command, start_position=-len(text),
+                                 display=command, display_meta=description)
+
+
+def build_prompt_session(history_path: Path):
+    """PromptSession с автодополнением /команд и персистентной историей ввода."""
+    return PromptSession(
+        message=PT_ANSI("\x1b[36m❯ \x1b[0m"),
+        completer=SlashCompleter(),
+        complete_while_typing=True,
+        history=FileHistory(str(history_path)),
+    )
+
 
 def _unwrap_gateway(runner: Any) -> Any:
     """Найти LLMGateway внутри раннера (учитывая декораторы вида TracedRunner)."""
@@ -185,6 +230,9 @@ def _spawn_gateway(ansi: Ansi) -> int | None:
 def run_pretty_repl(db: str | None = None, *, args: argparse.Namespace,
                     gateway_client: Any = None) -> int:
     ansi = Ansi(sys.stdout.isatty() and not args.no_color)
+    if ansi.on:
+        sys.stdout.write("\033[2J\033[H")   # чистый экран: прошлое остаётся в скроллбеке
+        sys.stdout.flush()
     db = db or default_db_path()
     sessions = SQLiteSessionStore(db)
     queue = TaskQueue(db)
@@ -206,6 +254,16 @@ def run_pretty_repl(db: str | None = None, *, args: argparse.Namespace,
     current_tier = built.tier
     gateway = _unwrap_gateway(built.runner)
 
+    # ввод: prompt_toolkit (автодополнение /команд, история) в tty; иначе голый input()
+    pt = None
+    if PT_AVAILABLE and sys.stdin.isatty() and not args.no_color:
+        try:
+            history_dir = Path(db).parent if db != ":memory:" else Path(".")
+            history_dir.mkdir(parents=True, exist_ok=True)
+            pt = build_prompt_session(history_dir / "cli_history.txt")
+        except OSError:
+            pt = None
+
     print()
     print("  " + ansi.bold("JobRadar") + ansi.dim(
         f" · сессия {session_id[:8]} · tier={built.tier} · shell: {built.backend}"))
@@ -217,10 +275,16 @@ def run_pretty_repl(db: str | None = None, *, args: argparse.Namespace,
 
     while True:
         try:
-            line = input(ansi.cyan("❯ ") if ansi.on else "> ").strip()
-        except (EOFError, KeyboardInterrupt):
+            if pt is not None:
+                line = pt.prompt().strip()
+            else:
+                line = input(ansi.cyan("❯ ") if ansi.on else "> ").strip()
+        except EOFError:
             print(ansi.dim("\nдо встречи!"))
             return 0
+        except KeyboardInterrupt:
+            print(ansi.dim("  (Ctrl+C — выход по /exit)"))
+            continue
         if not line:
             continue
         low = line.lower()
