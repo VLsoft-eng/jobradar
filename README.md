@@ -22,6 +22,13 @@ tests/            # тесты всех компонентов (tests/agent_core
 
 ## Быстрый старт
 
+Одна команда — шлюз в фоне + CLI-агент (при выходе из CLI шлюз глохнет):
+
+```bash
+cp .env.example .env    # заполни OPENAI_API_KEY -> живой GLM; пусто = мок без ключей
+./run.sh                # аргументы уходят в CLI: ./run.sh --mcp extcal
+```
+
 ⚠️ На Windows `python3` — заглушка Microsoft Store; везде используй `python`.
 
 ```bash
