@@ -14,12 +14,14 @@ cd "$(dirname "$0")"
 
 MODE="auto"
 WEB=0
+PLAIN=0
 CLI_ARGS=()
 for arg in "$@"; do
   case "$arg" in
-    --mock) MODE="mock" ;;
-    --real) MODE="real" ;;
-    --web)  WEB=1 ;;
+    --mock)  MODE="mock" ;;
+    --real)  MODE="real" ;;
+    --web)   WEB=1 ;;
+    --plain) PLAIN=1 ;;
     *) CLI_ARGS+=("$arg") ;;
   esac
 done
@@ -94,13 +96,16 @@ if [ -z "$ok" ]; then
 fi
 echo "[run] шлюз жив: http://127.0.0.1:4000"
 
-# --- агент: CLI или web-оболочка (выход из любого остановит шлюз) -----------
+# --- агент: pretty-CLI (default) / --plain / web-оболочка -------------------
 if [ "$WEB" = 1 ]; then
   echo "[run] web-оболочка: http://127.0.0.1:8080 (Ctrl+C — остановить всё)"
   "$PY" -m platform_core.interfaces.web_ui "${CLI_ARGS[@]+"${CLI_ARGS[@]}"}" &
   WEB_PID=$!
   wait "$WEB_PID" || true
-else
-  echo "[run] CLI запускается (выход из CLI остановит шлюз)"
+elif [ "$PLAIN" = 1 ]; then
+  echo "[run] CLI (plain): выход из CLI остановит шлюз"
   "$PY" -m platform_core.interfaces.cli --runner agent "${CLI_ARGS[@]+"${CLI_ARGS[@]}"}"
+else
+  echo "[run] CLI (pretty): выход из CLI остановит шлюз"
+  "$PY" -m platform_core.interfaces.cli_pretty "${CLI_ARGS[@]+"${CLI_ARGS[@]}"}"
 fi

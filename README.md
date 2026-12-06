@@ -22,11 +22,11 @@ tests/            # тесты всех компонентов (tests/agent_core
 
 ## Быстрый старт
 
-Одна команда — шлюз в фоне + CLI-агент (при выходе из CLI шлюз глохнет):
+Одна команда — шлюз в фоне + агент в pretty-CLI в духе Claude Code (при выходе шлюз глохнет):
 
 ```bash
 cp .env.example .env    # заполни OPENAI_API_KEY -> живой GLM; пусто = мок без ключей
-./run.sh                # аргументы уходят в CLI: ./run.sh --mcp extcal
+./run.sh                # pretty-CLI; ./run.sh --web -> браузер; --plain -> простой CLI
 ```
 
 ⚠️ На Windows `python3` — заглушка Microsoft Store; везде используй `python`.
