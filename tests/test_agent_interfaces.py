@@ -5,6 +5,7 @@ tool_call echo + финальная фраза) — без сети и ключ�
 """
 
 from __future__ import annotations
+import contextlib
 
 import io
 import itertools
@@ -55,7 +56,7 @@ class CliAgentModeTest(unittest.TestCase):
         import tempfile
 
         # SQLite-соединения в тестах могут переживать tearDown — не падаем на Windows
-        self._tmp = tempfile.TemporaryDirectory(ignore_cleanup_errors=True)
+        self._tmp = tempfile.TemporaryDirectory()
         self.tmp = Path(self._tmp.name).resolve()
         workspace = self.tmp / "workspace"
         workspace.mkdir(parents=True)
@@ -63,7 +64,9 @@ class CliAgentModeTest(unittest.TestCase):
         self.db = self.tmp / "jobradar.sqlite3"
 
     def tearDown(self):
-        self._tmp.cleanup()
+        # cleanup errors are ignored: SQLite connections may outlive the test (Windows)
+        with contextlib.suppress(OSError):
+            self._tmp.cleanup()
 
     def test_agent_turn_prints_tool_events_and_answer(self):
         out = io.StringIO()

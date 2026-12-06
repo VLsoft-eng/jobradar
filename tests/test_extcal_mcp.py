@@ -47,7 +47,9 @@ class ParserTest(unittest.TestCase):
 
 class WindowsTest(unittest.TestCase):
     def setUp(self):
-        self.dir = Path(self.enterContext(_tmpdir()))
+        self._tmp = _tmpdir()
+        self.addCleanup(_safe_cleanup, self._tmp)
+        self.dir = Path(self._tmp.name)
         shutil.copy(FIXTURE_ICS, self.dir / "career.ics")
 
     def test_schedule_window(self):
@@ -92,11 +94,21 @@ def _tmpdir():
     return tempfile.TemporaryDirectory()
 
 
+def _safe_cleanup(tmp):
+    # cleanup errors are ignored: файлы могут переживать тест на Windows
+    import contextlib
+
+    with contextlib.suppress(OSError):
+        tmp.cleanup()
+
+
 class ProtocolTest(unittest.TestCase):
     """Сквозь реальный C4-клиент: subprocess extcal_mcp.py + JSON-RPC."""
 
     def setUp(self):
-        self.dir = Path(self.enterContext(_tmpdir()))
+        self._tmp = _tmpdir()
+        self.addCleanup(_safe_cleanup, self._tmp)
+        self.dir = Path(self._tmp.name)
         # кэш создаёт сам extcal_refresh из реестра (имя файла = имя источника);
         # ручная копия здесь дала бы дубли событий
         (self.dir / "sources.yaml").write_text(

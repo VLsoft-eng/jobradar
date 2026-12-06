@@ -1,6 +1,7 @@
 """Сборка агента (platform_core.agent_setup): тулы, скиллы, MCP, цикл через шлюз."""
 
 from __future__ import annotations
+import contextlib
 
 import sys
 import unittest
@@ -58,14 +59,16 @@ class BuildAgentTest(unittest.TestCase):
         import tempfile
 
         # SQLite-соединения в тестах могут переживать tearDown — не падаем на Windows
-        self._tmp = tempfile.TemporaryDirectory(ignore_cleanup_errors=True)
+        self._tmp = tempfile.TemporaryDirectory()
         self.tmp = Path(self._tmp.name).resolve()
         workspace = self.tmp / "workspace"
         workspace.mkdir(parents=True)
         (workspace / "note.txt").write_text("заметка", encoding="utf-8")
 
     def tearDown(self):
-        self._tmp.cleanup()
+        # cleanup errors are ignored: SQLite connections may outlive the test (Windows)
+        with contextlib.suppress(OSError):
+            self._tmp.cleanup()
 
     def test_tool_call_round_trip_through_registry_and_fs(self):
         from platform_core.memory.session_store import SQLiteSessionStore
