@@ -68,7 +68,8 @@ cleanup() {
 trap cleanup EXIT INT TERM
 
 echo "[run] шлюз: $MODE-режим (лог: $GW_LOG)"
-"$PY" -m platform_core.gateway.run_gateway "${GW_FLAGS[@]}" >"$GW_LOG" 2>&1 &
+# bash 3.2 (macOS) + set -u: пустой массив разворачиваем через идиому @+...
+"$PY" -m platform_core.gateway.run_gateway "${GW_FLAGS[@]+"${GW_FLAGS[@]}"}" >"$GW_LOG" 2>&1 &
 GW_PID=$!
 
 ok=""
