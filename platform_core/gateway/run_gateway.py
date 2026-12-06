@@ -25,8 +25,13 @@ HEALTH_PATH = "/health/liveliness"
 def litellm_cmd() -> list[str] | None:
     """Путь до CLI litellm: сначала рядом с интерпретатором (venv), потом PATH,
     затем `python -m litellm`. Не зависит от активации venv."""
-    exe_dir = Path(sys.executable).resolve().parent
+    exe_dir = Path(sys.executable).parent
     candidates = [exe_dir / "litellm.exe", exe_dir / "litellm"]
+    # macOS: venv/bin/python - симлинк на фреймворк-интерпретатор; resolve()
+    # уводит поиск мимо venv/bin. Проверяем оба варианта пути.
+    resolved_dir = Path(sys.executable).resolve().parent
+    if resolved_dir != exe_dir:
+        candidates += [resolved_dir / "litellm.exe", resolved_dir / "litellm"]
     which = shutil.which("litellm")
     if which:
         candidates.append(Path(which))
