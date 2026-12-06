@@ -334,16 +334,6 @@ def run_pretty_repl(db: str | None = None, *, args: argparse.Namespace,
     max_tokens = config.compaction_max_tokens or 200_000
     keep_recent = config.compaction_keep_recent
 
-    def context_gauge() -> str:
-        report = context_report(sessions.get_messages(session_id),
-                                max_tokens=max_tokens, keep_recent=keep_recent)
-        percent = int(min(report["percent"], 100))
-        filled = percent // 10
-        bar = "█" * filled + "░" * (10 - filled)
-        color = "32" if percent < 60 else ("33" if percent < 85 else "31")
-        gauge = ansi._c(color, f"[{bar}] {percent}% ({report['total_tokens']}/{max_tokens})")
-        return gauge + ansi.dim(f" · сессия {session_id[:8]} · tier {current_tier} · /help")
-
     def context_gauge_short() -> str:
         report = context_report(sessions.get_messages(session_id),
                                 max_tokens=max_tokens, keep_recent=keep_recent)
