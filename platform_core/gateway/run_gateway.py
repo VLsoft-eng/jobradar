@@ -81,7 +81,10 @@ def run(*, mock: bool = False, port: int = DEFAULT_PORT) -> int:
         import secrets
 
         master_key = "sk-jobradar-" + secrets.token_hex(16)
-    child_env = {**os.environ, "JOBRAWARD_GATEWAY_KEY": master_key}
+    # WINDOWS: stdout дочернего litellm при перенаправлении в файл кодируется в
+    # локали (cp1251) — баннер с эмодзи ронял старт (UnicodeEncodeError →
+    # «Application startup failed»). PYTHONUTF8 форсирует UTF-8 на весь ребёнок.
+    child_env = {**os.environ, "JOBRAWARD_GATEWAY_KEY": master_key, "PYTHONUTF8": "1"}
 
     if mock:
         from .fake_openai import FakeOpenAIServer
