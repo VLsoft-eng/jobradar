@@ -65,6 +65,9 @@ client.ledger.summary(days=30)   # токены/стоимость: всего, 
 python -m platform_core.interfaces.cli
 python -m platform_core.interfaces.cli --runner agent --mcp extcal --no-web
 
+# Web-оболочка: чат в браузере поверх того же агента (порт 8080)
+python -m platform_core.interfaces.web_ui --runner agent
+
 # Telegram-бот (токен — env JOBRAWARD_TG_BOT_TOKEN)
 python -m platform_core.interfaces.tg_bot --runner agent
 

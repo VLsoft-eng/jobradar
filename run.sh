@@ -13,11 +13,13 @@ set -euo pipefail
 cd "$(dirname "$0")"
 
 MODE="auto"
+WEB=0
 CLI_ARGS=()
 for arg in "$@"; do
   case "$arg" in
     --mock) MODE="mock" ;;
     --real) MODE="real" ;;
+    --web)  WEB=1 ;;
     *) CLI_ARGS+=("$arg") ;;
   esac
 done
@@ -54,7 +56,11 @@ mkdir -p data
 GW_LOG="data/gateway.log"
 
 cleanup() {
-  # litellm-прокси — дочерний процесс лаунчера: глушим и его, иначе останется на :4000
+  # глушим web-сервер и всё дерево шлюза (litellm CLI + его uvicorn-сервер)
+  if [ -n "${WEB_PID:-}" ]; then
+    pkill -P "$WEB_PID" 2>/dev/null || true
+    kill "$WEB_PID" 2>/dev/null || true
+  fi
   if [ -n "${GW_PID:-}" ]; then
     pkill -P "$GW_PID" 2>/dev/null || true
     kill "$GW_PID" 2>/dev/null || true
@@ -86,7 +92,15 @@ if [ -z "$ok" ]; then
   echo "run.sh: шлюз не поднялся за 60 с — смотри $GW_LOG" >&2
   exit 1
 fi
-echo "[run] шлюз жив: http://127.0.0.1:4000 — CLI запускается (выход из CLI остановит шлюз)"
+echo "[run] шлюз жив: http://127.0.0.1:4000"
 
-# --- агент ------------------------------------------------------------------
-"$PY" -m platform_core.interfaces.cli --runner agent "${CLI_ARGS[@]+"${CLI_ARGS[@]}"}"
+# --- агент: CLI или web-оболочка (выход из любого остановит шлюз) -----------
+if [ "$WEB" = 1 ]; then
+  echo "[run] web-оболочка: http://127.0.0.1:8080 (Ctrl+C — остановить всё)"
+  "$PY" -m platform_core.interfaces.web_ui "${CLI_ARGS[@]+"${CLI_ARGS[@]}"}" &
+  WEB_PID=$!
+  wait "$WEB_PID" || true
+else
+  echo "[run] CLI запускается (выход из CLI остановит шлюз)"
+  "$PY" -m platform_core.interfaces.cli --runner agent "${CLI_ARGS[@]+"${CLI_ARGS[@]}"}"
+fi

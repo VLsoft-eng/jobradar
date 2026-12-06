@@ -10,6 +10,7 @@ from __future__ import annotations
 import argparse
 import os
 import shutil
+import signal
 import subprocess
 import sys
 import time
@@ -94,13 +95,27 @@ def run(*, mock: bool = False, port: int = DEFAULT_PORT) -> int:
     else:
         print("[gateway] мастер-ключ: из JOBRAWARD_GATEWAY_KEY")
     try:
-        proxy = subprocess.Popen(cmd, env=child_env)
+        # собственная группа процессов: SIGTERM/kill по лаунчеру сможет убить
+        # всё дерево (litellm CLI + его uvicorn-сервер), а не только CLI
+        proxy = subprocess.Popen(cmd, env=child_env, start_new_session=True)
     except FileNotFoundError:
         print("[gateway] ошибка: litellm не найден — pip install 'litellm[proxy]'", file=sys.stderr)
         if fake:
             fake.stop()
         return 1
 
+    def _shutdown(*_args) -> None:
+        print("\n[gateway] остановка…")
+        try:
+            if hasattr(os, "killpg"):
+                os.killpg(os.getpgid(proxy.pid), signal.SIGTERM)
+            else:
+                proxy.terminate()
+        except (ProcessLookupError, PermissionError):
+            pass
+
+    signal.signal(signal.SIGTERM, _shutdown)
+    signal.signal(signal.SIGINT, _shutdown)
     try:
         if _wait_health(base_url):
             print(f"[gateway] готов: {base_url}  (Ctrl+C — остановить)")
@@ -110,11 +125,17 @@ def run(*, mock: bool = False, port: int = DEFAULT_PORT) -> int:
     except KeyboardInterrupt:
         print("\n[gateway] остановка…")
     finally:
-        proxy.terminate()
+        _shutdown()
         try:
             proxy.wait(timeout=10)
         except subprocess.TimeoutExpired:
-            proxy.kill()
+            if hasattr(os, "killpg"):
+                try:
+                    os.killpg(os.getpgid(proxy.pid), signal.SIGKILL)
+                except (ProcessLookupError, PermissionError):
+                    pass
+            else:
+                proxy.kill()
         if fake:
             fake.stop()
         print("[gateway] остановлен")
