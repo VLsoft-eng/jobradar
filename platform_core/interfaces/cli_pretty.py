@@ -15,6 +15,8 @@ import argparse
 import itertools
 import sys
 import threading
+import time
+from pathlib import Path
 from typing import Any
 
 from platform_core.agent_setup import build_agent
@@ -132,6 +134,54 @@ def _gateway_alive(timeout_s: float = 2.0) -> bool:
         return False
 
 
+def _load_env_file(path: Path) -> None:
+    """Прочитать .env (KEY=VALUE) как setdefault — экспорты шелла приоритетнее."""
+    import os
+
+    if not path.is_file():
+        return
+    for raw in path.read_text(encoding="utf-8").splitlines():
+        line = raw.strip()
+        if not line or line.startswith("#") or "=" not in line:
+            continue
+        key, _, value = line.partition("=")
+        os.environ.setdefault(key.strip(), value.strip().strip('"').strip("'"))
+
+
+def _spawn_gateway(ansi: Ansi) -> int | None:
+    """Поднять шлюз, если он не запущен. Возвращает PID (для atexit-уборки) или None."""
+    import atexit
+    import os
+    import subprocess
+
+    mode = "real" if os.environ.get("OPENAI_API_KEY") else "mock"
+    os.environ.setdefault("JOBRAWARD_GATEWAY_KEY", "sk-jobradar-local")
+    if mode == "real":
+        os.environ.setdefault("OPENAI_API_BASE", "https://api.z.ai/api/paas/v4")
+
+    repo_root = Path(__file__).resolve().parents[2]
+    cmd = [sys.executable, "-m", "platform_core.gateway.run_gateway"]
+    if mode == "mock":
+        cmd.append("--mock")
+    log_path = repo_root / "data" / "gateway.log"
+    log_path.parent.mkdir(parents=True, exist_ok=True)
+    log = open(log_path, "ab")
+    proc = subprocess.Popen(cmd, cwd=str(repo_root), stdout=log, stderr=log, start_new_session=True)
+
+    deadline = time.monotonic() + 60
+    while time.monotonic() < deadline:
+        if _gateway_alive(timeout_s=1.0):
+            atexit.register(lambda: os.killpg(os.getpgid(proc.pid), 15) if proc.poll() is None else None)
+            print(ansi.dim(f"  шлюз не был поднят — запустил сам ({mode}-режим, лог: data/gateway.log); "
+                           "остановится при выходе из CLI"))
+            return proc.pid
+        if proc.poll() is not None:
+            print(ansi.red(f"  не смог поднять шлюз — смотри {log_path}"))
+            return None
+    print(ansi.red("  шлюз не поднялся за 60 с — смотри data/gateway.log"))
+    return None
+
+
 def run_pretty_repl(db: str | None = None, *, args: argparse.Namespace,
                     gateway_client: Any = None) -> int:
     ansi = Ansi(sys.stdout.isatty() and not args.no_color)
@@ -161,7 +211,8 @@ def run_pretty_repl(db: str | None = None, *, args: argparse.Namespace,
         f" · сессия {session_id[:8]} · tier={built.tier} · shell: {built.backend}"))
     print("  " + ansi.dim(f"тулов: {len(built.tools)} · скиллы: {', '.join(built.skills) or '—'}"))
     if not _gateway_alive():
-        print("  " + ansi.red("⚠ шлюз не поднят — вызовы модели упадут. Выйди (/exit) и запусти ./run.sh"))
+        print("  " + ansi.dim("шлюз не поднят — поднимется сам при первом сообщении "
+                              "(или запусти ./run.sh — он держит шлюз отдельным процессом)"))
     print("  " + ansi.dim("/help — команды · текстом — просто говори агенту\n"))
 
     while True:
@@ -235,6 +286,12 @@ def run_pretty_repl(db: str | None = None, *, args: argparse.Namespace,
             continue
 
         # вопрос уже виден в терминале у промпта ❯ — повторный echo не печатаем
+
+        if not _gateway_alive():
+            if _spawn_gateway(ansi) is None:
+                print(ansi.red("  ход прерван: без шлюза модель недоступна"))
+                continue
+
         got_output = threading.Event()
         spinner_stop = threading.Event()
         spinner = threading.Thread(target=_spinner, args=(spinner_stop, ansi), daemon=True)
@@ -300,6 +357,7 @@ def main(argv: list[str] | None = None) -> int:
         stream = getattr(sys, stream_name)
         if hasattr(stream, "reconfigure"):
             stream.reconfigure(errors="replace")
+    _load_env_file(Path(__file__).resolve().parents[2] / ".env")  # как run.sh: ключи из .env
     return run_pretty_repl(args.db, args=args)
 
 
