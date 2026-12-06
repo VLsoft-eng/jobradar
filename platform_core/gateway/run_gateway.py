@@ -46,6 +46,18 @@ def litellm_cmd() -> list[str] | None:
     return None
 
 
+def _port_in_use(port: int, host: str = "0.0.0.0") -> bool:
+    import socket
+
+    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as sock:
+        sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+        try:
+            sock.bind((host, port))
+            return False
+        except OSError:
+            return True
+
+
 def _wait_health(base_url: str, timeout_s: float = 60.0) -> bool:
     import httpx
 
@@ -94,6 +106,18 @@ def run(*, mock: bool = False, port: int = DEFAULT_PORT) -> int:
               f" клиента, чтобы ходить на шлюз): {master_key}")
     else:
         print("[gateway] мастер-ключ: из JOBRAWARD_GATEWAY_KEY")
+
+    # fail-fast: порт занят (второй экземпляр или сирота с прошлого запуска) — иначе
+    # health-поллинг лаунчера ответит про СУЖУЙ шлюз и все запросы уйдут не туда
+    if _port_in_use(port):
+        print(f"[gateway] ошибка: порт {port} уже занят — шлюз уже запущен "
+              f"(или сирота с прошлого запуска).", file=sys.stderr)
+        print("[gateway] прибить сироту: netstat -ano | findstr :"
+              f"{port}  →  taskkill /F /T /PID <pid>", file=sys.stderr)
+        if fake:
+            fake.stop()
+        return 1
+
     try:
         # собственная группа процессов: SIGTERM/kill по лаунчеру сможет убить
         # всё дерево (litellm CLI + его uvicorn-сервер), а не только CLI

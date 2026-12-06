@@ -41,6 +41,11 @@ class MCPStdioClient:
         client_name: str = "jobradar-agent",
         env: Optional[Dict[str, str]] = None,
     ) -> None:
+        # WINDOWS: дочерний процесс без PYTHONUTF8 пишет в пайп в кодировке локали
+        # (cp1251 на RU-системах) — русский текст в JSON-ответах ломает декодер и убивает
+        # reader-поток. Форсируем UTF-8 детям; decoder — с errors="replace", чтобы
+        # случайный битый байт не ронял транспорт (строку пропустит ValueError-фильтр).
+        child_env = {**dict(__import__("os").environ), "PYTHONUTF8": "1", **(env or {})}
         self._proc = subprocess.Popen(
             command,
             stdin=subprocess.PIPE,
@@ -48,7 +53,8 @@ class MCPStdioClient:
             stderr=subprocess.DEVNULL,
             text=True,
             encoding="utf-8",
-            env={**dict(__import__("os").environ, **env)} if env else None,
+            errors="replace",
+            env=child_env,
         )
         self._request_timeout_s = request_timeout_s
         self._protocol_version = protocol_version

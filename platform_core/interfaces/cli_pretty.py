@@ -250,15 +250,39 @@ def _spawn_gateway(ansi: Ansi) -> int | None:
     deadline = time.monotonic() + 60
     while time.monotonic() < deadline:
         if _gateway_alive(timeout_s=1.0):
-            atexit.register(lambda: os.killpg(os.getpgid(proc.pid), 15) if proc.poll() is None else None)
+            atexit.register(lambda: _terminate_tree(proc) if proc.poll() is None else None)
             print(ansi.dim(f"  шлюз не был поднят — запустил сам ({mode}-режим, лог: data/gateway.log); "
                            "остановится при выходе из CLI"))
             return proc.pid
         if proc.poll() is not None:
             print(ansi.red(f"  не смог поднять шлюз — смотри {log_path}"))
             return None
+    # таймаут: прибить ребёнка — иначе он поднимется позже и останется сиротой,
+    # заняв порт 4000 (следующий запуск будет молча ходить в него)
+    _terminate_tree(proc)
     print(ansi.red("  шлюз не поднялся за 60 с — смотри data/gateway.log"))
     return None
+
+
+def _terminate_tree(proc: "subprocess.Popen") -> None:
+    """Убить дочерний шлюз кроссплатформенно: killpg на POSIX, taskkill /T на Windows
+    (litellm-CLI может плодить детей; сирота на порту 4000 перехватывает трафик)."""
+    import os as _os
+    import subprocess as _subprocess
+
+    if proc.poll() is not None:
+        return
+    try:
+        if _os.name == "nt":
+            _subprocess.run(["taskkill", "/F", "/T", "/PID", str(proc.pid)],
+                            capture_output=True, timeout=10)
+        elif hasattr(_os, "killpg"):
+            _os.killpg(_os.getpgid(proc.pid), 15)
+        else:
+            proc.terminate()
+        proc.wait(timeout=10)
+    except (ProcessLookupError, PermissionError, _subprocess.TimeoutExpired, OSError):
+        proc.kill()
 
 
 def run_pretty_repl(db: str | None = None, *, args: argparse.Namespace,
