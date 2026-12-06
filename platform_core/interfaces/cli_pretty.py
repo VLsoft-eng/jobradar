@@ -42,6 +42,7 @@ SLASH_COMMANDS = {
     "/context": "заполненность контекстного окна",
     "/history": "транскрипт текущей сессии",
     "/tasks": "очередь задач (напоминания и др.)",
+    "/resume": "перейти к сохранённой сессии: /resume <№ | префикс id>",
     "/new": "новая сессия (текущая сохраняется)",
     "/compact": "сжать историю через модель",
     "/model": "тир модели: cheap (5.3-flash) | smart (5.3)",
@@ -69,18 +70,30 @@ except ImportError:  # pragma: no cover
 
 
 class SlashCompleter(Completer):
-    """Подсказки при наборе: '/' -> команды + установленные скиллы, '/e' -> exit.
+    """Подсказки при наборе: '/' -> команды + скиллы, '/e' -> exit, '/resume ' -> id сессий.
 
     ``skill_names_fn`` — свежий список скиллов (имя, описание): новый скилл
-    появляется в автодополнении сразу, без перезапуска.
+    появляется в автодополнении сразу, без перезапуска. ``resume_ids_fn`` —
+    id сохранённых сессий для аргумента /resume.
     """
 
-    def __init__(self, skill_names_fn=None) -> None:
+    def __init__(self, skill_names_fn=None, resume_ids_fn=None) -> None:
         self.skill_names_fn = skill_names_fn
+        self.resume_ids_fn = resume_ids_fn
 
     def get_completions(self, document, complete_event):
         text = document.text_before_cursor
         if not text.startswith("/"):
+            return
+        if text.startswith("/resume ") and self.resume_ids_fn:
+            rest = text[len("/resume "):]
+            try:
+                ids = self.resume_ids_fn() or []
+            except Exception:  # noqa: BLE001 - подсказки не должны ронять ввод
+                ids = []
+            for sid in ids:
+                if sid.startswith(rest):
+                    yield Completion(sid, start_position=-len(rest), display=sid[:8])
             return
         entries: list = list(SLASH_COMMANDS.items())
         if self.skill_names_fn:
@@ -95,11 +108,11 @@ class SlashCompleter(Completer):
                                  display=command, display_meta=description)
 
 
-def build_prompt_session(history_path: Path, skill_names_fn=None):
-    """PromptSession с автодополнением /команд + /скиллов и историей ввода."""
+def build_prompt_session(history_path: Path, skill_names_fn=None, resume_ids_fn=None):
+    """PromptSession с автодополнением /команд + /скиллов, /resume и историей ввода."""
     return PromptSession(
         message=PT_ANSI("\x1b[36m❯ \x1b[0m"),
-        completer=SlashCompleter(skill_names_fn=skill_names_fn),
+        completer=SlashCompleter(skill_names_fn=skill_names_fn, resume_ids_fn=resume_ids_fn),
         complete_while_typing=True,
         history=FileHistory(str(history_path)),
     )
@@ -193,6 +206,7 @@ HELP = """\
   /history          — транскрипт текущей сессии
   /tasks            — очередь задач (напоминания и др.)
   /new              — новая сессия (текущая сохраняется)
+  /resume [№|id]    — список сессий / прыжок к сохранённой (прыгай между CLI, TG и вебом)
   /compact          — сжать историю текущей сессии (суммаризация через модель)
   /model [tier]     — показать/сменить тир модели: cheap (5.3-flash) | smart (5.3)
   /exit             — выход
@@ -374,6 +388,7 @@ def run_pretty_repl(db: str | None = None, *, args: argparse.Namespace,
                 history_dir / "cli_history.txt",
                 skill_names_fn=lambda: [(s.name, s.description or "")
                                         for s in skill_store.list()],
+                resume_ids_fn=lambda: [s["session_id"] for s in sessions.list_sessions()],
             )
         except OSError:
             pt = None
@@ -486,6 +501,48 @@ def run_pretty_repl(db: str | None = None, *, args: argparse.Namespace,
         if low == "/new":
             session_id = sessions.create_session({"source": "cli"})
             print("  " + ansi.green(f"новая сессия: {session_id[:8]} (предыдущая сохранена)"))
+            continue
+        if low == "/resume" or low.startswith("/resume "):
+            parts = line.split(None, 1)
+            arg = parts[1].strip() if len(parts) > 1 else ""
+            all_sessions = sessions.list_sessions()      # новые сверху
+            if not all_sessions:
+                print("  " + ansi.dim("сохранённых сессий нет"))
+                continue
+            if not arg:
+                print("  " + ansi.bold("сессии (новые сверху) — /resume <№ или префикс id>:"))
+                for index, item in enumerate(all_sessions, 1):
+                    sid = item["session_id"]
+                    entries = sessions.get_messages(sid)
+                    preview = next((str(e["content"])[:60] for e in entries
+                                    if e["role"] == "user"), "(пустая)")
+                    source = (item.get("meta") or {}).get("source", "?")
+                    mark = ansi.green(" ← текущая") if sid == session_id else ""
+                    print("  " + ansi.yellow(f"{index}.") + f" {sid[:8]} · "
+                          + ansi.dim(f"{len(entries)} зап. · {source} · «{preview}»") + mark)
+                continue
+            chosen = None
+            if arg.isdigit():
+                index = int(arg)
+                if 1 <= index <= len(all_sessions):
+                    chosen = all_sessions[index - 1]["session_id"]
+            else:
+                matches = [s["session_id"] for s in all_sessions
+                           if s["session_id"].startswith(arg)]
+                if len(matches) == 1:
+                    chosen = matches[0]
+                elif len(matches) > 1:
+                    print(ansi.red(f"  префикс '{arg}' неоднозначен: {len(matches)} сессий"))
+                    continue
+            if chosen is None:
+                print(ansi.red(f"  сессия '{arg}' не найдена (/resume — список)"))
+                continue
+            if chosen == session_id:
+                print("  " + ansi.dim("это и есть текущая сессия"))
+                continue
+            session_id = chosen
+            print("  " + ansi.green(f"переключился на сессию {session_id[:8]} "
+                                    f"({len(sessions.get_messages(session_id))} записей)"))
             continue
         if low == "/compact":
             if gateway is None:

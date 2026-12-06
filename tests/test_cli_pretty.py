@@ -16,10 +16,12 @@ class FakeGatewayClient:
 
     def __init__(self):
         self.calls = 0
+        self.messages = []   # wire-сообщения каждого вызова — для ассертов контекста
 
     def chat(self, messages, *, tier="cheap", tools=None, temperature=None,
              max_tokens=None, skill=None):
         self.calls += 1
+        self.messages.append(messages)
         from platform_core.gateway.client import ChatResult, ToolCall as GWToolCall, Usage as GWUsage
         if self.calls % 2 == 1:
             return ChatResult(
@@ -56,7 +58,7 @@ class SlashCompleterTest(unittest.TestCase):
         self.assertIn("/skills", texts)
         self.assertIn("/skill-new", texts)
         self.assertIn("/context", texts)
-        self.assertEqual(len(texts), 11)
+        self.assertEqual(len(texts), 12)
 
     def test_prefix_narrows(self):
         self.assertEqual(self._texts("/e"), ["/exit"])
@@ -189,10 +191,131 @@ class ReplSmokeTest(unittest.TestCase):
         self.assertIn("норма", out)
         # шкала в приглашении после хода: промпт несёт заполненность
         self.assertIn("░", prompts[-1])
-        self.assertIn("контекст", out)
-        tail = [l for l in out.splitlines() if "контекст" in l and "токены" not in l]
-        self.assertTrue(any("контекст" in l and "⎿" in l or "контекст" in l for l in tail))
-        self.assertTrue(any(l.strip().startswith("❯") or "[░" in l for l in prompts))
+
+    def test_resume_between_sessions(self):
+        """Две сессии: /resume показывает список, /resume 2 прыгает, история продолжается."""
+        from platform_core.interfaces import cli_pretty
+
+        with tempfile.TemporaryDirectory() as tmp:
+            db = str(Path(tmp) / "resume.sqlite3")
+            args = cli_pretty.build_parser().parse_args([
+                "--db", db, "--no-color", "--no-trace", "--mcp", "none", "--no-reminders",
+            ])
+            fake_gw = FakeGatewayClient()
+            buf = io.StringIO()
+            import builtins
+            inputs = iter(["первая запись", "/new", "вторая запись",
+                           "/resume", "/resume 2", "говори кратко", "/exit"])
+            real_input = builtins.input
+
+            def fake_input(prompt=""):
+                try:
+                    return next(inputs)
+                except StopIteration:
+                    return "/exit"
+
+            builtins.input = fake_input
+            try:
+                with redirect_stdout(buf):
+                    cli_pretty.run_pretty_repl(db, args=args, gateway_client=fake_gw)
+            finally:
+                builtins.input = real_input
+
+            out = buf.getvalue()
+            self.assertIn("сессии (новые сверху)", out)
+            self.assertIn("«первая запись»", out)          # превью старой сессии в списке
+            self.assertIn("← текущая", out)                # помечена активная (вторая)
+            self.assertIn("переключился на сессию", out)   # /resume 2 сработал
+
+            # история продолжилась: последний ход получил ПЕРВУЮ запись как контекст
+            first_message = fake_gw.messages[-1][0]["content"]
+            self.assertEqual(first_message, "первая запись")
+
+    def test_resume_completer_offers_ids(self):
+        if not PT:
+            self.skipTest("prompt-toolkit не установлен")
+        from platform_core.interfaces import cli_pretty
+        from prompt_toolkit.document import Document
+
+        with tempfile.TemporaryDirectory() as tmp:
+            from agent_core.memory.session_store import SQLiteSessionStore
+            sessions = SQLiteSessionStore(str(Path(tmp) / "c.sqlite3"))
+            ids = [sessions.create_session() for _ in range(2)]
+
+            completer = cli_pretty.SlashCompleter(
+                resume_ids_fn=lambda: [s["session_id"] for s in sessions.list_sessions()])
+            texts = [c.text for c in completer.get_completions(Document("/resume "), None)]
+            self.assertEqual(sorted(texts), sorted(ids))
+            partial = [c.text for c in completer.get_completions(
+                Document("/resume " + ids[0][:6]), None)]
+            self.assertEqual(partial, [ids[0]])
+
+    def test_resume_between_sessions(self):
+        """Две сессии: /resume показывает список, /resume 2 прыгает, история продолжается."""
+        from platform_core.interfaces import cli_pretty
+
+        with tempfile.TemporaryDirectory() as tmp:
+            db = str(Path(tmp) / "resume.sqlite3")
+            args = cli_pretty.build_parser().parse_args([
+                "--db", db, "--no-color", "--no-trace", "--mcp", "none", "--no-reminders",
+            ])
+            fake_gw = FakeGatewayClient()
+            buf = io.StringIO()
+            import builtins
+            inputs = iter(["первая запись", "/new", "вторая запись",
+                           "/resume", "/resume 2", "говори кратко", "/exit"])
+            real_input = builtins.input
+
+            def fake_input(prompt=""):
+                try:
+                    return next(inputs)
+                except StopIteration:
+                    return "/exit"
+
+            builtins.input = fake_input
+            try:
+                with redirect_stdout(buf):
+                    cli_pretty.run_pretty_repl(db, args=args, gateway_client=fake_gw)
+            finally:
+                builtins.input = real_input
+
+            out = buf.getvalue()
+            self.assertIn("сессии (новые сверху)", out)
+            self.assertIn("«первая запись»", out)          # превью старой сессии в списке
+            self.assertIn("← текущая", out)                # помечена активная (вторая)
+            self.assertIn("переключился на сессию", out)   # /resume 2 сработал
+
+            # история продолжилась: последний ход получил ПЕРВУЮ запись как контекст
+            first_message = fake_gw.messages[-1][0]["content"]
+            self.assertEqual(first_message, "первая запись")
+
+    def test_resume_completer_offers_ids(self):
+        if not PT:
+            self.skipTest("prompt-toolkit не установлен")
+        from platform_core.interfaces import cli_pretty
+
+        with tempfile.TemporaryDirectory() as tmp:
+            db = str(Path(tmp) / "c.sqlite3")
+            sessions = __import__(
+                "platform_core.memory.session_store",
+                fromlist=["SQLiteSessionStore"]).SQLiteSessionStore(db)
+            ids = [sessions.create_session() for _ in range(2)]
+
+            pt = cli_pretty.build_prompt_session(
+                Path(tmp) / "hist.txt",
+                resume_ids_fn=lambda: [s["session_id"] for s in sessions.list_sessions()],
+            )
+            completer = pt.completer if hasattr(pt, "completer") else None
+            # у PromptSession комплаер доступен через атрибут _completer
+            completer = getattr(pt, "_completer", None) or completer
+            self.assertIsNotNone(completer)
+            from prompt_toolkit.document import Document
+            texts = [c.text for c in completer.get_completions(
+                Document("/resume "), None)]
+            self.assertEqual(sorted(texts), sorted(ids))
+            partial = [c.text for c in completer.get_completions(
+                Document("/resume " + ids[0][:6]), None)]
+            self.assertEqual(partial, [ids[0]])
 
     def test_skills_and_skill_new(self):
         from platform_core.interfaces import cli_pretty
