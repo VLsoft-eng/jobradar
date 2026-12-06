@@ -95,14 +95,13 @@ class SlashCompleter(Completer):
                                  display=command, display_meta=description)
 
 
-def build_prompt_session(history_path: Path, skill_names_fn=None, bottom_toolbar=None):
-    """PromptSession с автодополнением /команд + /скиллов, историей и статус-строкой."""
+def build_prompt_session(history_path: Path, skill_names_fn=None):
+    """PromptSession с автодополнением /команд + /скиллов и историей ввода."""
     return PromptSession(
         message=PT_ANSI("\x1b[36m❯ \x1b[0m"),
         completer=SlashCompleter(skill_names_fn=skill_names_fn),
         complete_while_typing=True,
         history=FileHistory(str(history_path)),
-        bottom_toolbar=bottom_toolbar,
     )
 
 
@@ -345,11 +344,6 @@ def run_pretty_repl(db: str | None = None, *, args: argparse.Namespace,
         gauge = ansi._c(color, f"[{bar}] {percent}% ({report['total_tokens']}/{max_tokens})")
         return gauge + ansi.dim(f" · сессия {session_id[:8]} · tier {current_tier} · /help")
 
-    def bottom_toolbar() -> str:
-        if PT_AVAILABLE:
-            return PT_ANSI(context_gauge())
-        return context_gauge()
-
     def context_gauge_short() -> str:
         report = context_report(sessions.get_messages(session_id),
                                 max_tokens=max_tokens, keep_recent=keep_recent)
@@ -390,7 +384,6 @@ def run_pretty_repl(db: str | None = None, *, args: argparse.Namespace,
                 history_dir / "cli_history.txt",
                 skill_names_fn=lambda: [(s.name, s.description or "")
                                         for s in skill_store.list()],
-                bottom_toolbar=bottom_toolbar,
             )
         except OSError:
             pt = None
