@@ -173,11 +173,10 @@ def render_event(event: dict, ansi: Ansi) -> str:
     return ""  # text_delta стримится отдельно
 
 
-def _spinner(stop: threading.Event, ansi: Ansi, label: dict | str = "думает") -> None:
+def _spinner(stop: threading.Event, ansi: Ansi, label: str = "думает") -> None:
     frames = itertools.cycle(SPINNER_FRAMES)
     while not stop.is_set():
-        text = label["text"] if isinstance(label, dict) else str(label)
-        sys.stdout.write("\r" + ansi.dim(f"{next(frames)} {text}…"))
+        sys.stdout.write("\r" + ansi.dim(f"{next(frames)} {label}…"))
         sys.stdout.flush()
         stop.wait(0.08)
     sys.stdout.write("\r\033[K")  # стереть строку спиннера
@@ -371,7 +370,15 @@ def run_pretty_repl(db: str | None = None, *, args: argparse.Namespace,
     skill_store = SkillStore(config.skills_dirs)
 
     if built.registry is not None:
-        for fs_tool, fs_fn in (("write_file", fs_tools.write), ("edit_file", fs_tools.edit)):
+        fs_wrapped = {
+            "write_file": lambda a: fs_tools.write(str(a.get("path", "")),
+                                                   str(a.get("content", ""))),
+            "edit_file": lambda a: fs_tools.edit(str(a.get("path", "")),
+                                                 str(a.get("old_string", "")),
+                                                 str(a.get("new_string", "")),
+                                                 replace_all=bool(a.get("replace_all", False))),
+        }
+        for fs_tool, fs_fn in fs_wrapped.items():
             built.registry.replace(fs_tool, fs_gate(fs_tool, fs_fn))
 
     # статус-строка: шкала контекста + сессия/тир; пересчитывается на каждый промпт
@@ -643,10 +650,9 @@ def run_pretty_repl(db: str | None = None, *, args: argparse.Namespace,
                 print(ansi.red("  ход прерван: без шлюза модель недоступна"))
                 continue
 
-        label = {"text": "думает"}
         spinner_stop = threading.Event()
         # console создан наверху функции (нужен и слэш-командам до первого хода)
-        spinner = threading.Thread(target=_spinner, args=(spinner_stop, ansi, label), daemon=True)
+        spinner = threading.Thread(target=_spinner, args=(spinner_stop, ansi), daemon=True)
         if ansi.on:  # спиннер только в терминале: при пайпе не мусорим \r
             spinner.start()
         console = Console() if RICH_AVAILABLE else None
@@ -657,14 +663,6 @@ def run_pretty_repl(db: str | None = None, *, args: argparse.Namespace,
             spinner_stop.set()
             if spinner.ident is not None:
                 spinner.join()
-
-        def spin(label_text: str) -> None:
-            nonlocal spinner_stop, spinner
-            label["text"] = label_text
-            spinner_stop = threading.Event()
-            spinner = threading.Thread(target=_spinner, args=(spinner_stop, ansi, label), daemon=True)
-            if ansi.on:
-                spinner.start()
 
         header_shown = False
         answer_chunks: list[str] = []
@@ -700,16 +698,14 @@ def run_pretty_repl(db: str | None = None, *, args: argparse.Namespace,
             for event in built.runner.run(session_id, line):
                 kind = event.get("type", "")
                 if kind == "tool_call_started":
-                    wake()
+                    wake()   # спиннер глушится: чипы и подтверждения печатаются чисто
                     if header_shown:
                         print()
                         header_shown = False
                     print_tool_started(event)
-                    spin("думает")
                 elif kind == "tool_call_finished":
                     wake()
                     print_tool_finished(event)
-                    spin("думает")
                 elif kind == "text_delta":
                     if not header_shown:
                         wake()
@@ -718,7 +714,6 @@ def run_pretty_repl(db: str | None = None, *, args: argparse.Namespace,
                         else:
                             print(ansi.accent("● ") + ansi.dim("JobRadar"))
                         header_shown = True
-                        spin("думает")
                     answer_chunks.append(event.get("text", ""))
                 elif kind == "error":
                     wake()
