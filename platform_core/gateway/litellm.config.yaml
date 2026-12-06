@@ -34,6 +34,7 @@ model_list:
 
 litellm_settings:
   drop_params: true                   # не падать на параметрах, которые модель не знает
+  num_retries: 4                      # сеть до провайдера флапает — короткие отказы перекрываем ретраями
   max_budget: 10                      # USD, цель PRD §6: <= $10/мес
   budget_duration: 30d
 
