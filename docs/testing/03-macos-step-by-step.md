@@ -15,12 +15,14 @@ pwsh на mac **не нужен**, winget **не нужен** — на этих 
 ## Шаг 0. Системный аудит (~2 мин)
 
 ```bash
-python3 --version          # 3.11+ (проверено: 3.12.16, brew python@3.12)
+python3.12 --version       # 3.11+ (проверено: 3.12.16, brew python@3.12)
 git --version
 docker --version           # опционально: только для сценариев песочницы E1–E3/E6
 ```
 
-- [ ] Всё на месте. `/bin/bash` системный (3.2) — тулам агента достаточно.
+- [ ] Всё на месте. Системный `python3` (Xcode CLT, 3.9.6) проектом **не используется**:
+      brew-формула версионная и ставит только `python3.12`. Хочешь `python3` = 3.12 —
+      добавь alias в `~/.zshrc`. `/bin/bash` системный (3.2) — тулам агента достаточно.
 
 ## Шаг 1. Код (~1 мин)
 
@@ -35,7 +37,7 @@ git status --short         # пусто (кроме data/)
 ## Шаг 2. Окружение (~2 мин; если `.venv` уже собран — только проверка)
 
 ```bash
-python3 -m venv .venv                      # пропусти, если .venv есть
+python3.12 -m venv .venv                   # пропусти, если .venv есть (там уже 3.12.16)
 .venv/bin/pip install -e ".[dev]"
 .venv/bin/python -c "import agent_core.loop, platform_core.agent_setup; print('imports ok')"
 ```

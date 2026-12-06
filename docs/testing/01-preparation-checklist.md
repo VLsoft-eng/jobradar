@@ -61,8 +61,10 @@
 | winget | да | нет (Homebrew), и не нужен |
 | Docker Desktop | WSL2-бэкенд | обычный бэкенд; первый запуск может спросить разрешения Gatekeeper |
 
-- [ ] mac: `python3 --version` → 3.11+; `python3 -m venv .venv`; дальше везде
+- [ ] mac: brew-формула версионная — «голого» `python3` она не даёт: проверяй
+      `python3.12 --version` → 3.11+; `python3.12 -m venv .venv`; дальше везде
       `.venv/bin/python` (или активируй venv: `source .venv/bin/activate`).
+      Системный `python3` (Xcode CLT, 3.9) проектом не используется.
 - [ ] mac: экспорт переменных — `export KEY=value` (как в Git Bash-примерах).
 - [ ] mac: `/bin/bash` — древний 3.2: для тулов агента достаточно; свои сложные
       скрипты пиши совместимо или ставь `brew install bash`.
