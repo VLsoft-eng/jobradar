@@ -12,12 +12,16 @@ from __future__ import annotations
 import argparse
 import json
 import sys
+from pathlib import Path
 
 from agent_core.mcp_client import MCPError, MCPStdioClient
 from platform_core.agent_setup import ALL_MCP_SERVERS, default_mcp_servers
 
 
 def main(argv: list[str] | None = None) -> int:
+    from platform_core.interfaces.cli_pretty import _load_env_file
+
+    _load_env_file(Path(__file__).resolve().parents[1] / ".env")  # те же env, что у агента
     parser = argparse.ArgumentParser(description="JobRadar: проба MCP-сервера (C4-клиентом)")
     parser.add_argument("--server", required=True, choices=ALL_MCP_SERVERS)
     parser.add_argument("--tool", default=None,

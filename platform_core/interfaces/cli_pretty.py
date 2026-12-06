@@ -214,7 +214,12 @@ def _gateway_alive(timeout_s: float = 2.0) -> bool:
 
 
 def _load_env_file(path: Path) -> None:
-    """Прочитать .env (KEY=VALUE) как setdefault — экспорты шелла приоритетнее."""
+    """Прочитать .env (KEY=VALUE) как setdefault — экспорты шелла приоритетнее.
+
+    Inline-комментарии (`VALUE   # пояснение`) отрезаются — иначе хвост комментария
+    прилипает к значению (реальный кейс: CALDAV_URL из шаблона → 400 от Radicale).
+    Значения в кавычках берутся целиком, без отрезания.
+    """
     import os
 
     if not path.is_file():
@@ -224,7 +229,12 @@ def _load_env_file(path: Path) -> None:
         if not line or line.startswith("#") or "=" not in line:
             continue
         key, _, value = line.partition("=")
-        os.environ.setdefault(key.strip(), value.strip().strip('"').strip("'"))
+        key, value = key.strip(), value.strip()
+        if len(value) >= 2 and value[0] == value[-1] and value[0] in {'"', "'"}:
+            value = value[1:-1]
+        else:
+            value = value.split(" #")[0].strip()
+        os.environ.setdefault(key, value)
 
 
 def _spawn_gateway(ansi: Ansi) -> int | None:
