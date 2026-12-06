@@ -187,6 +187,7 @@ python examples/demo_month1.py                       # демо ядра без 
 | `JOBRADAR_EXECUTOR_BACKEND` | `local` | фабрика исполнителя | `local` (pwsh/bash на хосте) \| `docker` (песочница) |
 | `JOBRAWARD_TG_BOT_TOKEN` | — | tg-бот | токен @BotFather |
 | `JOBRAWARD_TG_OWNER_ID` | — | tg-бот | chat_id владельца (иначе — первый написавший, zero-config) |
+| `JOBRADAR_CONTEXT_MAX_TOKENS` | `200000` | compaction | порог авто-компакции (не лимит модели) |
 | `JOBRADAR_ACCESS_MODE` | `ask` | build_agent (gate ФС) | `ask` — записи файлов по подтверждению \| `full` — без вопросов \| `block` — всегда блок |
 | `JOBRAWARD_TRACE_PATH` | `data/trace.jsonl` | Tracer | файл трассировки |
 | `CALDAV_URL` | — | cal-mcp / CalDAV-клиент | URL календаря (`…/<user>/<calendar>/`, с хвостовым слэшем) |
@@ -425,11 +426,13 @@ python -m platform_core.mcp_probe --server gh --tool gh_get_profile --args '{"us
 ## 12. Compaction (C5)
 
 - Токены оцениваются эвристикой ~4 симв/токен (`estimate_tokens`).
-- Порог (по умолчанию 8000) превышен → старшие записи (все, кроме `keep_recent=6`)
+- Порог (по умолчанию 200 000 токенов; env `JOBRADAR_CONTEXT_MAX_TOKENS`; это порог
+  заполненности, не лимит модели — у GLM-5.3 окно ~1M) превышен → старшие записи (все, кроме `keep_recent=6`)
   суммаризируются **через шлюз** (тот же контракт, без прямых вызовов) → транскрипт
   переписывается атомарно: `[Сводка более ранней части диалога]` + свежие записи.
-- Дефолт включён в `build_agent` (`compaction_max_tokens=8000`); в pretty-CLI —
-  ручная компакция `/compact` (force).
+- Дефолт включён в `build_agent` (`compaction_max_tokens=200_000` из env); в pretty-CLI —
+  ручная компакция `/compact` (force), шкала заполненности — в хвосте хода, `/context` —
+  отчёт; в web-UI — индикатор в шапке.
 
 ---
 
@@ -455,7 +458,9 @@ fallback на голый `input()` при пайпе/без зависимост
 
 Слэш-команды: `/help` `/tools` `/history` `/tasks` `/skills` `/skill-new <name>`
 `/new` (новая сессия) `/compact` (force-компакция) `/model cheap|smart` (на лету)
-`/exit` · `/<имя-скилла> [аргументы]` — явный вызов скилла.
+`/access ask|full` (режим подтверждения записей) `/resume [№|id]` (прыжок между
+сессиями) `/context` (отчёт о заполненности) `/exit` · `/<имя-скилла> [аргументы]` —
+явный вызов скилла. Автодополнение по `/`.
 
 ### Telegram (`tg_bot.py`)
 Длинный поллинг Bot API на httpx (без SDK). Токен/owner — из `.env`. Zero-config
