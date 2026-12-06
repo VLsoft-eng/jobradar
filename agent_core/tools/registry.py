@@ -44,6 +44,21 @@ class ToolRegistry:
     def has(self, name: str) -> bool:
         return name in self._tools
 
+    def replace(self, name: str, handler: Callable[[Dict[str, Any]], str],
+                parameters: Optional[Dict[str, Any]] = None) -> None:
+        """Заменить handler существующего тула (schema/описание сохраняются).
+
+        Для гейтинга интерфейсами: оболочки оборачивают write/edit/shell
+        подтверждениями без пересборки агента.
+        """
+        entry = self._tools.get(name)
+        if entry is None:
+            raise KeyError(f"tool '{name}' is not registered")
+        if parameters is not None:
+            entry.definition = ToolDef(name=name, description=entry.definition.description,
+                                       parameters=parameters)
+        entry.handler = handler
+
     def names(self) -> List[str]:
         return sorted(self._tools)
 

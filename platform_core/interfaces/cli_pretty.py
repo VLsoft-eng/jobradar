@@ -28,6 +28,7 @@ from platform_core.memory.session_store import SQLiteSessionStore
 from agent_core.compaction import compact_session, context_report
 from agent_core.llm.gateway_adapter import GatewayLLMGateway
 from agent_core.skills.store import SkillStore
+from agent_core.tools.fs import FileSystemTools
 
 SPINNER_FRAMES = "⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏"
 TRUNC = 160
@@ -46,6 +47,7 @@ SLASH_COMMANDS = {
     "/new": "новая сессия (текущая сохраняется)",
     "/compact": "сжать историю через модель",
     "/model": "тир модели: cheap (5.3-flash) | smart (5.3)",
+    "/access": "режим изменений: /access ask | full",
     "/exit": "выход",
 }
 
@@ -209,6 +211,7 @@ HELP = """\
   /resume [№|id]    — список сессий / прыжок к сохранённой (прыгай между CLI, TG и вебом)
   /compact          — сжать историю текущей сессии (суммаризация через модель)
   /model [tier]     — показать/сменить тир модели: cheap (5.3-flash) | smart (5.3)
+  /access [режим]   — ask: подтверждать изменения файлов; full: делать всё сам
   /exit             — выход
   всё остальное — просто текст: агент поймёт и позовёт нужные тулы\
 """
@@ -329,13 +332,36 @@ def run_pretty_repl(db: str | None = None, *, args: argparse.Namespace,
     if getattr(args, "skills_dir", None):  # пользовательский каталог — последним (туда идёт save)
         config.skills_dirs = tuple(config.skills_dirs) + (Path(args.skills_dir),)
 
+    # --- доступ: ask (подтверждать изменения файлов) | full (делать всё сам) ---
+    access = {"mode": "full" if (getattr(args, "mode", "ask") == "full" or args.yes) else "ask"}
+
+    def shell_confirm(command: str, matches: list) -> bool:
+        return access["mode"] == "full" or ConfirmInteractive(ansi)(command, matches)
+
+    workspace_root = Path(args.workspace) if args.workspace else default_db_path().parent / "workspace"
+    fs_tools = FileSystemTools(workspace_root)
+
+    def fs_gate(tool_name: str, fn):
+        def handler(arguments: dict) -> str:
+            if access["mode"] == "ask":
+                path = str(arguments.get("path", ""))
+                print(ansi.yellow(f"⚠ {tool_name}: агент изменит «{path}»"))
+                try:
+                    answer = input(ansi.yellow("  разрешить? [y/N] ")).strip().lower()
+                except (EOFError, KeyboardInterrupt):
+                    answer = ""
+                if answer not in ("y", "yes", "д", "да"):
+                    return f"BLOCKED: пользователь отклонил {tool_name} {path}"
+            return fn(arguments)
+        return handler
+
     from platform_core.observability.tracing import Tracer
     built = build_agent(
         sessions,
         config=config,
         gateway_client=gateway_client if gateway_client is not None else GatewayClient(),
         queue=queue,
-        confirm=(lambda command, matches: True) if args.yes else ConfirmInteractive(ansi),
+        confirm=shell_confirm,
         tracer=None if args.no_trace else Tracer(),
         channel="cli",
     )
@@ -343,6 +369,10 @@ def run_pretty_repl(db: str | None = None, *, args: argparse.Namespace,
     current_tier = built.tier
     gateway = _unwrap_gateway(built.runner)
     skill_store = SkillStore(config.skills_dirs)
+
+    if built.registry is not None:
+        for fs_tool, fs_fn in (("write_file", fs_tools.write), ("edit_file", fs_tools.edit)):
+            built.registry.replace(fs_tool, fs_gate(fs_tool, fs_fn))
 
     # статус-строка: шкала контекста + сессия/тир; пересчитывается на каждый промпт
     max_tokens = config.compaction_max_tokens or 200_000
@@ -396,7 +426,8 @@ def run_pretty_repl(db: str | None = None, *, args: argparse.Namespace,
     print()
     print("  " + ansi.bold("JobRadar") + ansi.dim(
         f" · сессия {session_id[:8]} · tier={built.tier} · shell: {built.backend}"))
-    print("  " + ansi.dim(f"тулов: {len(built.tools)} · скиллы: {', '.join(built.skills) or '—'}"))
+    print("  " + ansi.dim(f"тулов: {len(built.tools)} · скиллы: {', '.join(built.skills) or '—'}"
+                          f" · доступ: {access['mode']}"))
     if not _gateway_alive():
         print("  " + ansi.dim("шлюз не поднят — поднимется сам при первом сообщении "
                               "(или запусти ./run.sh — он держит шлюз отдельным процессом)"))
@@ -576,6 +607,23 @@ def run_pretty_repl(db: str | None = None, *, args: argparse.Namespace,
             else:
                 print("  " + ansi.red("у текущего gateway нет переключения тира"))
             continue
+        if low == "/access" or low.startswith("/access "):
+            parts = line.split()
+            if len(parts) == 1:
+                detail = ("изменения файлов — с подтверждением, опасный shell — [y/N]"
+                          if access["mode"] == "ask" else "полный доступ — без вопросов")
+                print("  " + ansi.dim(f"текущий режим: {access['mode']} ({detail}); "
+                                      "сменить: /access ask | /access full"))
+                continue
+            new_mode = parts[1].lower()
+            if new_mode not in ("ask", "full"):
+                print("  " + ansi.red(f"неизвестный режим: {new_mode} (доступны: ask, full)"))
+                continue
+            access["mode"] = new_mode
+            result = ("изменения файлов — с подтверждением" if new_mode == "ask"
+                      else "полный доступ — без вопросов")
+            print("  " + ansi.green(f"режим доступа: {new_mode} ({result})"))
+            continue
         if low.startswith("/"):
             # /<имя-скилла> [аргументы] = явно вызвать скилл (как команды в Claude Code)
             parts = line[1:].split(None, 1)
@@ -717,6 +765,8 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--no-fs", action="store_true")
     parser.add_argument("--no-reminders", action="store_true")
     parser.add_argument("--yes", action="store_true", help="авто-подтверждение опасных команд")
+    parser.add_argument("--mode", default="ask", choices=("ask", "full"),
+                        help="full: агент делает всё сам (файлы и команды без вопросов)")
     parser.add_argument("--no-trace", action="store_true")
     parser.add_argument("--no-color", action="store_true", help="отключить ANSI-цвета")
     return parser

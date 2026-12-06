@@ -58,7 +58,7 @@ class SlashCompleterTest(unittest.TestCase):
         self.assertIn("/skills", texts)
         self.assertIn("/skill-new", texts)
         self.assertIn("/context", texts)
-        self.assertEqual(len(texts), 12)
+        self.assertEqual(len(texts), 13)
 
     def test_prefix_narrows(self):
         self.assertEqual(self._texts("/e"), ["/exit"])
