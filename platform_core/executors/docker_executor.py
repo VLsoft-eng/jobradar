@@ -95,9 +95,16 @@ class DockerCommandExecutor:
             exit_code = completed.returncode
             timed_out = False
         except subprocess.TimeoutExpired:
-            # жёсткий таймаут контракта: убить контейнер по имени
-            self._kill_runner(["docker", "kill", name], 10.0)
-            stdout, stderr = "", f"timeout after {timeout}s (container killed)"
+            # жёсткий таймаут контракта: убить контейнер по имени. Если и kill висит
+            # (движок wedged) — не роняем тул: возвращаем timed_out, движок чинится снаружи
+            try:
+                self._kill_runner(["docker", "kill", name], 10.0)
+            except (subprocess.TimeoutExpired, OSError):
+                pass
+            stdout, stderr = "", (f"timeout after {timeout}s (container killed)"
+                                  if not self._engine_suspect()
+                                  else f"timeout after {timeout}s; docker-движок не отвечает — "
+                                       "перезапустите Docker Desktop")
             exit_code, timed_out = -1, True
         except OSError:  # docker CLI не найден и т. п. — infra failure
             raise
@@ -164,3 +171,14 @@ def daemon_available() -> bool:
         return completed.returncode == 0
     except (OSError, subprocess.TimeoutExpired):
         return False
+
+
+def _engine_suspect() -> bool:
+    """Быстрая проверка «движок жив?»: docker version с таймаутом (не info —
+    тот может вернуть 0 даже при wedged-движке)."""
+    try:
+        completed = subprocess.run(["docker", "version", "--format", "{{.Server.Version}}"],
+                                   capture_output=True, timeout=8)
+        return completed.returncode != 0
+    except (OSError, subprocess.TimeoutExpired):
+        return True
