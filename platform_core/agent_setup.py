@@ -108,7 +108,7 @@ class AgentConfig:
             "skills_dirs": tuple(skills),
             "tier": os.environ.get("JOBRADAR_TIER", DEFAULT_TIER),
             "mcp_servers": tuple(default_mcp_servers(mcp)),
-            "compaction_max_tokens": _compaction_max_tokens_from_env(),
+            "compaction_max_tokens": cls._compaction_max_tokens_from_env(),
         }
         values.update(overrides)
         return cls(**values)
