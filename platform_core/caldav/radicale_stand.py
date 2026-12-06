@@ -33,17 +33,25 @@ def _free_port() -> int:
 
 
 class RadicaleStand:
-    """Radicale на порту; календарь ``/<user>/<name>/`` создаётся отдельно."""
+    """Radicale на порту; календарь ``/<user>/<name>/`` создаётся отдельно.
+
+    ``storage_dir`` — персистентное хранилище (main: repo/data/radicale-stand — события
+    переживают перезапуск стенда); по умолчанию временный каталог (тесты — всегда
+    чистое состояние).
+    """
 
     def __init__(self, port: int | None = None, *, user: str = DEFAULT_USER,
-                 password: str = DEFAULT_PASSWORD) -> None:
+                 password: str = DEFAULT_PASSWORD,
+                 storage_dir: str | Path | None = None) -> None:
         self.port = port or _free_port()
         self.user = user
         self.password = password
         self.tmp = Path(tempfile.mkdtemp(prefix="radicale-"))
-        (self.tmp / "storage").mkdir()
+        storage = Path(storage_dir) if storage_dir else self.tmp / "storage"
+        storage.mkdir(parents=True, exist_ok=True)
         (self.tmp / "users").write_text(f"{user}:{password}\n", encoding="utf-8")
         win_tmp = self.tmp.as_posix()
+        win_storage = storage.resolve().as_posix()
         (self.tmp / "config").write_text(
             "[server]\n"
             f"hosts = 127.0.0.1:{self.port}\n"
@@ -53,9 +61,11 @@ class RadicaleStand:
             "htpasswd_encryption = plain\n"
             "[rights]\n"
             "type = authenticated\n"
+            "[headers]\n"
+            "Access-Control-Allow-Origin = *\n"
             "[storage]\n"
             "type = multifilesystem\n"
-            f"filesystem_folder = {win_tmp}/storage\n",
+            f"filesystem_folder = {win_storage}\n",
             encoding="utf-8",
         )
         self.proc = subprocess.Popen(
@@ -112,7 +122,10 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--calendar", default="personal", help="имя календаря")
     args = parser.parse_args(argv)
 
-    stand = RadicaleStand(args.port, user=args.user, password=args.password)
+    # персистентное хранилище: события переживают перезапуск стенда (удобно для показа)
+    storage = Path(__file__).resolve().parents[2] / "data" / "radicale-stand"
+    stand = RadicaleStand(args.port, user=args.user, password=args.password,
+                          storage_dir=storage)
     status = stand.create_calendar(args.calendar)
     print("CalDAV-стенд запущен (Ctrl+C — остановить):")
     print(f"  URL:      {stand.calendar_url}")

@@ -1,0 +1,125 @@
+<!doctype html>
+<!-- JobRadar: визуальный просмотр личного календаря (месячная сетка поверх CalDAV).
+     Открывается двойным кликом; параметры строки можно переопределить:
+     calendar.html?url=...&user=...&password=...  (дефолты — локальный Radicale-стенд).
+     Креды в адресе страницы — только для локального демо (PRD §6: секреты в env). -->
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<title>JobRadar · личный календарь</title>
+<script src="https://cdn.jsdelivr.net/npm/@fullcalendar/core@6.1.15/index.global.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/@fullcalendar/daygrid@6.1.15/index.global.min.js"></script>
+<style>
+  :root { color-scheme: dark; }
+  body { font-family: system-ui, "Segoe UI", sans-serif; margin: 20px;
+         background: #0f1115; color: #e7e9ee; }
+  h2 { margin: 0 0 4px; }
+  .bar { display: flex; gap: 12px; align-items: center; margin: 6px 0 14px; }
+  button { background: #2d7ff9; color: #fff; border: 0; border-radius: 8px;
+           padding: 7px 14px; cursor: pointer; font-size: 13px; }
+  button:hover { filter: brightness(1.15); }
+  #status { font-size: 13px; color: #9aa3b2; }
+  #cal { background: #161a22; border-radius: 10px; padding: 8px; }
+  .fc { font-size: 13px; }
+</style>
+</head>
+<body>
+<h2>JobRadar · личный календарь</h2>
+<div class="bar">
+  <button onclick="load()">⟳ Обновить</button>
+  <span id="status">загрузка…</span>
+</div>
+<div id="cal"></div>
+
+<script>
+const qs = new URLSearchParams(location.search);
+const CAL_URL = (qs.get("url") || "http://127.0.0.1:5377/jobradar/personal/").replace(/\/?$/, "/");
+const USER = qs.get("user") || "jobradar";
+const PASS = qs.get("password") || "secret";
+
+function unfold(text) {
+  // RFC 5545: строки-продолжения начинаются с пробела
+  return text.replace(/\r\n/g, "\n").split("\n").reduce((acc, line) => {
+    if ((line.startsWith(" ") || line.startsWith("\t")) && acc.length) acc[acc.length - 1] += line.slice(1);
+    else acc.push(line);
+    return acc;
+  }, []);
+}
+
+function toIso(value, allDay) {
+  let m = value.match(/^(\d{4})(\d{2})(\d{2})T(\d{2})(\d{2})(\d{2})Z$/);
+  if (m) return `${m[1]}-${m[2]}-${m[3]}T${m[4]}:${m[5]}:${m[6]}Z`;
+  m = value.match(/^(\d{4})(\d{2})(\d{2})T(\d{2})(\d{2})(\d{2})$/);
+  if (m) return `${m[1]}-${m[2]}-${m[3]}T${m[4]}:${m[5]}:${m[6]}`;
+  m = value.match(/^(\d{4})(\d{2})(\d{2})$/);
+  if (m) return `${m[1]}-${m[2]}-${m[3]}`;           // all-day
+  return value;
+}
+
+function parseIcs(text) {
+  const events = [];
+  let cur = null;
+  for (const line of unfold(text)) {
+    const t = line.trim();
+    if (t === "BEGIN:VEVENT") { cur = {}; continue; }
+    if (t === "END:VEVENT") {
+      if (cur && cur.DTSTART) {
+        const allDay = /^\d{8}$/.test(cur.DTSTART);
+        events.push({
+          title: cur.SUMMARY || "(без названия)",
+          start: toIso(cur.DTSTART, allDay),
+          ...(cur.DTEND ? { end: toIso(cur.DTEND, allDay) } : {}),
+          allDay,
+          extendedProps: { description: cur.DESCRIPTION || "", uid: cur.UID || "" },
+        });
+      }
+      cur = null; continue;
+    }
+    if (!cur || !t.includes(":")) continue;
+    const [head, ...rest] = t.split(":");
+    const name = head.split(";")[0].toUpperCase();
+    const value = rest.join(":").replace(/\\n/g, " ").replace(/\\,/g, ",").trim();
+    if (["UID", "SUMMARY", "DTSTART", "DTEND", "DESCRIPTION"].includes(name)) cur[name] = value;
+  }
+  return events;
+}
+
+function setStatus(text, error = false) {
+  const el = document.getElementById("status");
+  el.textContent = text;
+  el.style.color = error ? "#ff6b6b" : "#9aa3b2";
+}
+
+let calendar = null;
+async function load() {
+  setStatus("обновляю…");
+  try {
+    const res = await fetch(CAL_URL + "?export", {
+      headers: { Authorization: "Basic " + btoa(USER + ":" + PASS) },
+    });
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    const events = parseIcs(await res.text());
+    const config = {
+      initialView: "dayGridMonth",
+      locale: "ru",
+      height: "auto",
+      firstDay: 1,
+      headerToolbar: { left: "prev,next today", center: "title", right: "dayGridMonth,listWeek" },
+      events,
+      eventDidMount(info) {
+        const d = info.event.extendedProps.description;
+        if (d) info.el.title = d;
+      },
+    };
+    if (calendar) { calendar.destroy(); }
+    calendar = new FullCalendar.Calendar(document.getElementById("cal"), config);
+    calendar.render();
+    setStatus(`${events.length} событий · источник: ${CAL_URL} · обновлено ${new Date().toLocaleTimeString()}`);
+  } catch (err) {
+    setStatus("не удалось загрузить календарь: " + err.message, true);
+  }
+}
+load();
+</script>
+</body>
+</html>
