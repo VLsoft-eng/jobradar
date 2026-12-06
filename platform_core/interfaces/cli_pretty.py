@@ -374,7 +374,7 @@ def run_pretty_repl(db: str | None = None, *, args: argparse.Namespace,
         console = Console() if RICH_AVAILABLE else None
 
         def wake() -> None:
-            # без защёлки: спиннер может перезапускаться (думает -> пишет),
+            # без защёлки: спиннер может перезапускаться (перезапуск метки),
             # каждый wake обязан глушить АКТУАЛЬНЫЙ поток
             spinner_stop.set()
             if spinner.ident is not None:
@@ -440,7 +440,7 @@ def run_pretty_repl(db: str | None = None, *, args: argparse.Namespace,
                         else:
                             print(ansi.accent("● ") + ansi.dim("JobRadar"))
                         header_shown = True
-                        spin("пишет")
+                        spin("думает")
                     answer_chunks.append(event.get("text", ""))
                 elif kind == "error":
                     wake()
