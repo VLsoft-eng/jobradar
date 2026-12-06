@@ -29,6 +29,7 @@ from agent_core.loop import AgentLoop, LoopConfig
 from agent_core.mcp_client import MCPError, MCPStdioClient, attach_mcp_tools
 from agent_core.runner import CoreAgentRunner
 from agent_core.skills.discovery import discover_skills, make_load_skill_handler
+from agent_core.skills.store import SkillStore
 from agent_core.tools.fs import FileSystemTools
 from agent_core.tools.registry import ToolRegistry
 from agent_core.tools.shell import register_shell_tool
@@ -124,7 +125,7 @@ class BuiltAgent:
 
     def __init__(self, runner: Any, *, tools: list[str], skills: list[str],
                  mcp_attached: list[str], mcp_failed: dict[str, str], backend: str,
-                 mcp_clients: list[Any], tier: str) -> None:
+                 mcp_clients: list[Any], tier: str, registry: Any = None) -> None:
         self.runner = runner
         self.tools = tools
         self.skills = skills
@@ -132,6 +133,7 @@ class BuiltAgent:
         self.mcp_failed = mcp_failed
         self.backend = backend
         self.tier = tier
+        self.registry = registry          # реестр тулов: интерфейсы дообучают агента (skill_save и т.п.)
         self._mcp_clients = mcp_clients
 
     def close(self) -> None:
@@ -231,16 +233,19 @@ def build_agent(
         )
 
     # -- скиллы: каталог в промпте, тело — через load_skill (progressive disclosure) --
+    # хендлер динамический (SkillStore перечитывает диск): скилл, созданный
+    # тулом skill_save посреди сессии, доступен через load_skill сразу
+    skill_store = SkillStore(config.skills_dirs)
     skills: dict[str, Any] = {}
     for skills_dir in config.skills_dirs:
         for skill in discover_skills(skills_dir):
             skills.setdefault(skill.name, skill)  # при совпадении имени выигрывает первый
-    if skills:
+    if config.skills_dirs:
         registry.register(
             "load_skill",
             "Загрузить полную инструкцию скилла по имени (каталог — в системном промпте). "
             "Вызывай перед задачами, которые покрывает скилл.",
-            make_load_skill_handler(list(skills.values())),
+            skill_store.make_load_handler(),
             parameters={"type": "object", "properties": {
                 "name": {"type": "string", "description": "имя скилла"}},
                 "required": ["name"]},
@@ -287,6 +292,7 @@ def build_agent(
     return BuiltAgent(
         runner, tools=registry.names(), skills=sorted(skills), mcp_attached=mcp_attached,
         mcp_failed=mcp_failed, backend=backend, mcp_clients=mcp_clients, tier=config.tier,
+        registry=registry,
     )
 
 

@@ -3,8 +3,10 @@ from __future__ import annotations
 
 import argparse
 import io
+import tempfile
 import unittest
 from contextlib import redirect_stdout
+from pathlib import Path
 
 from platform_core.interfaces.cli_pretty import Ansi, SlashCompleter, render_event
 
@@ -28,7 +30,9 @@ class SlashCompleterTest(unittest.TestCase):
         self.assertIn("/help", texts)
         self.assertIn("/exit", texts)
         self.assertIn("/model", texts)
-        self.assertEqual(len(texts), 8)
+        self.assertIn("/skills", texts)
+        self.assertIn("/skill-new", texts)
+        self.assertEqual(len(texts), 10)
 
     def test_prefix_narrows(self):
         self.assertEqual(self._texts("/e"), ["/exit"])
@@ -120,6 +124,44 @@ class ReplSmokeTest(unittest.TestCase):
         self.assertEqual(code, 0)
         self.assertIn("/tools", buf.getvalue())
         self.assertIn("/history", buf.getvalue())
+
+    def test_skills_and_skill_new(self):
+        from platform_core.interfaces import cli_pretty
+
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        skills_dir = Path(tmp.name) / "skills"
+
+        args = cli_pretty.build_parser().parse_args([
+            "--no-color", "--no-trace", "--mcp", "none", "--no-reminders",
+            "--skills-dir", str(skills_dir),
+        ])
+        buf = io.StringIO()
+        import builtins
+        inputs = iter(["/skills", "/skill-new morning-plan", "/skills", "/exit"])
+        real_input = builtins.input
+
+        def fake_input(prompt=""):
+            try:
+                return next(inputs)
+            except StopIteration:
+                return "/exit"
+
+        builtins.input = fake_input
+        try:
+            with redirect_stdout(buf):
+                cli_pretty.run_pretty_repl(":memory:", args=args)
+        finally:
+            builtins.input = real_input
+
+        out = buf.getvalue()
+        self.assertIn("каркас создан", out)                    # /skill-new
+        scaffold = skills_dir / "morning-plan" / "SKILL.md"
+        self.assertTrue(scaffold.is_file())
+        # /skills после создания: 5 встроенных (repo skills/) + 1 пользовательский
+        self.assertIn("скиллы (6):", out)
+        self.assertIn("morning-plan — TODO", out)
+        self.assertIn("load_skill", out)
 
 
 if __name__ == "__main__":

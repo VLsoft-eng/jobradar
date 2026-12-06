@@ -27,6 +27,7 @@ from platform_core.memory.session_store import SQLiteSessionStore
 
 from agent_core.compaction import compact_session
 from agent_core.llm.gateway_adapter import GatewayLLMGateway
+from agent_core.skills.store import SkillStore
 
 SPINNER_FRAMES = "⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏"
 TRUNC = 160
@@ -36,6 +37,8 @@ TIERS = ("cheap", "smart")
 SLASH_COMMANDS = {
     "/help": "список команд",
     "/tools": "какие тулы подключены",
+    "/skills": "установленные скиллы",
+    "/skill-new": "каркас нового скилла: /skill-new <name>",
     "/history": "транскрипт текущей сессии",
     "/tasks": "очередь задач (напоминания и др.)",
     "/new": "новая сессия (текущая сохраняется)",
@@ -169,6 +172,8 @@ class ConfirmInteractive:
 
 HELP = """\
   /tools            — какие тулы подключены
+  /skills           — установленные скиллы (имя · описание · файл)
+  /skill-new <name> — каркас нового скилла (затем заполни SKILL.md или попроси агента)
   /history          — транскрипт текущей сессии
   /tasks            — очередь задач (напоминания и др.)
   /new              — новая сессия (текущая сохраняется)
@@ -177,6 +182,11 @@ HELP = """\
   /exit             — выход
   всё остальное — просто текст: агент поймёт и позовёт нужные тулы\
 """
+
+
+def _skill_save_result(path: Path) -> str:
+    return (f"OK: скилл сохранён: {path}. Он сразу доступен через load_skill — "
+            "скажи пользователю имя скилла и как его вызвать.")
 
 
 def _gateway_alive(timeout_s: float = 2.0) -> bool:
@@ -249,6 +259,8 @@ def run_pretty_repl(db: str | None = None, *, args: argparse.Namespace,
 
     from platform_core.interfaces.cli import config_from_args
     config = config_from_args(args)
+    if getattr(args, "skills_dir", None):  # пользовательский каталог — последним (туда идёт save)
+        config.skills_dirs = tuple(config.skills_dirs) + (Path(args.skills_dir),)
 
     from platform_core.observability.tracing import Tracer
     built = build_agent(
@@ -263,6 +275,28 @@ def run_pretty_repl(db: str | None = None, *, args: argparse.Namespace,
     session_id = shared_session(sessions, "cli")
     current_tier = built.tier
     gateway = _unwrap_gateway(built.runner)
+    skill_store = SkillStore(config.skills_dirs)
+
+    # агент умеет создавать скиллы: тул skill_save пишет SKILL.md (hot-reload)
+    if built.registry is not None and config.skills_dirs:
+        built.registry.register(
+            "skill_save",
+            "Создать или обновить скилл (SKILL.md). name — kebab-case; description — "
+            "когда и зачем применять; body — пошаговая инструкция для агента. "
+            "После сохранения скилл сразу доступен через load_skill.",
+            lambda a: _skill_save_result(
+                skill_store.save(str(a.get("name", "")), str(a.get("description", "")),
+                                 str(a.get("body", "")))),
+            parameters={
+                "type": "object",
+                "properties": {
+                    "name": {"type": "string", "description": "kebab-case имя"},
+                    "description": {"type": "string", "description": "когда применять"},
+                    "body": {"type": "string", "description": "пошаговая инструкция"},
+                },
+                "required": ["name", "description", "body"],
+            },
+        )
 
     # ввод: prompt_toolkit (автодополнение /команд, история) в tty; иначе голый input()
     pt = None
@@ -311,6 +345,38 @@ def run_pretty_repl(db: str | None = None, *, args: argparse.Namespace,
         if low == "/history":
             for entry in sessions.get_messages(session_id):
                 print("  " + ansi.dim(f"[{entry['role']}] {str(entry['content'])[:100]}"))
+            continue
+        if low == "/skills" or low.startswith("/skills "):
+            skills = skill_store.list()
+            if not skills:
+                print("  " + ansi.dim("скиллов нет. Создай: попроси агента "
+                                      "или /skill-new <name>"))
+                continue
+            print("  " + ansi.dim(f"скиллы ({len(skills)}): invoke через тул load_skill"))
+            for skill in skills:
+                desc = (skill.description or "(без описания)")[:90]
+                print("  " + ansi.yellow(skill.name) + ansi.dim(f" — {desc}"))
+                print("  " + ansi.dim(f"    {skill.path}"))
+            continue
+        if low.startswith("/skill-new"):
+            parts = line.split(maxsplit=1)
+            name = parts[1].strip() if len(parts) > 1 else ""
+            if not name:
+                print("  " + ansi.dim("использование: /skill-new <name> (kebab-case)"))
+                continue
+            try:
+                path = skill_store.save(
+                    name,
+                    "TODO: опиши, когда и зачем применять скилл",
+                    "1. Шаг первый.\n2. Шаг второй.\n(заполни меня: отредактируй файл "
+                    "или попроси агента «допиши скилл <name>»)",
+                )
+            except ValueError as exc:
+                print("  " + ansi.red(f"Error: {exc}"))
+                continue
+            print("  " + ansi.green(f"каркас создан: {path}"))
+            print("  " + ansi.dim("заполни description и шаги — скилл сразу появится "
+                                  "в /skills и в каталоге агента"))
             continue
         if low == "/tasks":
             tasks = queue.list()
@@ -477,6 +543,8 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--workspace", default=None)
     parser.add_argument("--tier", default=None, choices=("cheap", "smart"))
     parser.add_argument("--mcp", default="extcal,gh")
+    parser.add_argument("--skills-dir", default=None,
+                        help="доп. каталог скиллов (поверх встроенного skills/)")
     parser.add_argument("--executor", default=None, choices=("local", "docker"))
     parser.add_argument("--no-shell", action="store_true")
     parser.add_argument("--no-web", action="store_true")
