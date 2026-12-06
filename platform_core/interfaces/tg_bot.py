@@ -16,6 +16,7 @@
 from __future__ import annotations
 
 import argparse
+import json
 import os
 import threading
 import time
@@ -109,6 +110,30 @@ class ChannelContext:
         self.chat_id: int | None = None
 
 
+def _owner_file(db_path: Any) -> Path:
+    return Path(db_path or default_db_path()).parent / "tg_owner.json"
+
+
+def _load_owner(db_path: Any) -> int | None:
+    path = _owner_file(db_path)
+    if not path.is_file():
+        return None
+    try:
+        return int(json.loads(path.read_text(encoding="utf-8"))["chat_id"])
+    except (ValueError, KeyError, OSError):
+        return None
+
+
+def _save_owner(db_path: Any, chat_id: int) -> None:
+    """Zero-config владелец: первый, кто написал боту, становится владельцем.
+
+    Без JOBRAWARD_TG_OWNER_ID в .env ручное узнавание chat_id не нужно вовсе.
+    """
+    path = _owner_file(db_path)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps({"chat_id": chat_id}, ensure_ascii=False), encoding="utf-8")
+
+
 def run_bot(db_path: Any = None, *, token: str | None = None,
             transport: TelegramTransport | None = None, max_cycles: int | None = None,
             source: str = "telegram", agent_config: AgentConfig | None = None,
@@ -116,8 +141,9 @@ def run_bot(db_path: Any = None, *, token: str | None = None,
             owner_id: int | None = None) -> None:
     """Цикл бота. ``max_cycles`` — ограничение циклов опроса (тесты).
 
-    ``owner_id`` (env JOBRAWARD_TG_OWNER_ID): если задан, сообщения из других чатов
-    игнорируются — инструмент личный.
+    Владелец (zero-config): env JOBRAWARD_TG_OWNER_ID, иначе сохранённый из прошлых
+    сессий, иначе **первый, кто написал боту** — фиксируется и чужие чаты игнорируются.
+    Ручное узнавание chat_id не требуется.
     """
     token = token or os.environ.get("JOBRAWARD_TG_BOT_TOKEN")
     if transport is None:
@@ -126,6 +152,8 @@ def run_bot(db_path: Any = None, *, token: str | None = None,
         transport = TelegramTransport(token)
     if owner_id is None and os.environ.get("JOBRAWARD_TG_OWNER_ID"):
         owner_id = int(os.environ["JOBRAWARD_TG_OWNER_ID"])
+    if owner_id is None:
+        owner_id = _load_owner(db_path)
 
     sessions = SQLiteSessionStore(db_path or default_db_path())
     queue = TaskQueue(db_path or default_db_path())  # общая очередь — база B2
@@ -166,9 +194,16 @@ def run_bot(db_path: Any = None, *, token: str | None = None,
                 incoming = extract_incoming(update)
                 if incoming is None:
                     continue
-                if owner_id is not None and incoming.chat_id != owner_id:
-                    continue
-                context.chat_id = incoming.chat_id  # личный инструмент — владелец один
+                if owner_id is None:
+                    # zero-config: первый, кто написал боту, — владелец (persist)
+                    owner_id = incoming.chat_id
+                    _save_owner(db_path or default_db_path(), owner_id)
+                    transport.send_message(incoming.chat_id,
+                                           "📍 закрепил этот чат как чат владельца "
+                                           "(личный инструмент). Дальше — просто говори.")
+                elif incoming.chat_id != owner_id:
+                    continue  # чужой чат: инструмент личный
+                context.chat_id = incoming.chat_id
                 _handle(runner, transport, session_id, incoming)
     finally:
         stop.set()
