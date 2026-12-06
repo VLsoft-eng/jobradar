@@ -19,6 +19,12 @@ DANGEROUS_PATTERNS = [
     ("power", re.compile(r"\bshutdown\b|\breboot\b|\bhalt\b")),
     ("remote code exec", re.compile(r"(curl|wget)[^|;&]*\|\s*(ba)?sh\b")),
     ("chmod 777 /", re.compile(r"\bchmod\s+(-R\s+)?777\s+/\s*$")),
+    # SECURITY: чтение/выдача секретов (.env, ключи, креды) — через подтверждение;
+    # в headless-интерфейсах (TG) такие команды всегда BLOCKED
+    ("secrets access", re.compile(
+        r"\.env\b|\bid_rsa\b|\bid_ed25519\b|\.ssh\b|\.aws\b|\bcredentials\.json\b"
+        r"|\$env:[A-Z_]*(KEY|TOKEN|SECRET|PASSWORD)|\$\((?:[A-Z_]*)(KEY|TOKEN|SECRET|PASSWORD)\)"
+    )),
 ]
 
 ConfirmFn = Callable[[str, list], bool]

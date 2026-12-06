@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import os
+import os
 import sys
 import tempfile
 import unittest
@@ -189,3 +190,40 @@ class DemarcationTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class SecretLeakTest(unittest.TestCase):
+    """Секреты (env/.env/ключи) не выдаются агентом через local shell и read_file."""
+
+    def setUp(self):
+        os.environ_ = os.environ
+        os.environ["JR_TEST_SECRET"] = "topsecret-abc"
+
+    def tearDown(self):
+        os.environ.pop("JR_TEST_SECRET", None)
+
+    def test_local_executor_env_whitelist(self):
+        from agent_core.executors.local import LocalCommandExecutor
+
+        exe = LocalCommandExecutor()
+        cmd = ("echo $env:JR_TEST_SECRET" if os.name == "nt"
+               else "echo $JR_TEST_SECRET")
+        result = exe.execute(cmd)
+        self.assertNotIn("topsecret", result.stdout)   # секрет не наследуется
+        ok = exe.execute("echo alive")
+        self.assertIn("alive", ok.stdout)              # обычные команды живы (PATH есть)
+
+    def test_shell_gates_secret_file_access(self):
+        from agent_core.tools.shell import find_dangerous_patterns
+
+        for cmd in ("cat .env", "type .env", "cat ~/.ssh/id_rsa"):
+            self.assertIn("secrets access", find_dangerous_patterns(cmd), cmd)
+        self.assertEqual(find_dangerous_patterns("echo привет"), [])
+
+    def test_path_jail_blocks_dotenv_read(self):
+        from agent_core.tools.fs import FileSystemTools
+
+        fs = FileSystemTools(REPO / "data" / "workspace")
+        out = fs.read(str(REPO / ".env"))
+        self.assertIn("escapes workspace root", out)
+        self.assertNotIn("OPENAI_API_KEY", out)

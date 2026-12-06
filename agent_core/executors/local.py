@@ -16,6 +16,14 @@ from contracts.command_executor import CommandResult
 DEFAULT_TIMEOUT_S = 60.0
 DEFAULT_MAX_OUTPUT = 1_000_000  # 1 MB per stream (contract recommendation)
 
+# SECURITY: дочерний shell получает НЕ весь os.environ, а только существенный минимум —
+# иначе `echo $OPENAI_API_KEY` агентом вытаскивал креды в ответ (директория репо
+# содержит .env, а переменные окружения несут ключи провайдеров/Telegram).
+_ESSENTIAL_ENV = (
+    "PATH", "PATHEXT", "SYSTEMROOT", "SYSTEMDRIVE", "COMSPEC", "WINDIR",
+    "TEMP", "TMP", "HOME", "USERPROFILE", "LANG", "LC_ALL",
+)
+
 
 def _shell_argv(command: str) -> list:
     """pwsh 7+ on Windows (PRD C3), bash on Linux/macOS."""
@@ -40,9 +48,8 @@ class LocalCommandExecutor:
         env: Optional[dict] = None,
     ) -> CommandResult:
         timeout = float(timeout_s) if timeout_s else self.default_timeout_s
-        merged_env = None
-        if env:
-            merged_env = {**os.environ, **env}
+        env_base = {key: os.environ[key] for key in _ESSENTIAL_ENV if key in os.environ}
+        merged_env = {**env_base, **env} if env else env_base
         started = time.monotonic()
         try:
             completed = subprocess.run(
