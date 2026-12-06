@@ -208,6 +208,9 @@ class _Silent:
 
 
 def main(argv: list[str] | None = None) -> int:
+    from .cli_pretty import _load_env_file  # как у pretty-CLI: ключи из .env репо
+
+    _load_env_file(Path(__file__).resolve().parents[2] / ".env")
     parser = argparse.ArgumentParser(description="JobRadar Telegram-бот (H3)")
     parser.add_argument("--db", default=None, help="путь к общей SQLite (память+очередь)")
     parser.add_argument("--runner", choices=RUNNERS,
