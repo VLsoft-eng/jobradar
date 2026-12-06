@@ -15,12 +15,12 @@
 model_list:
   - model_name: jobradar-cheap        # классификация, скоринг, извлечение
     litellm_params:
-      model: openai/glm-4.5-air
+      model: openai/glm-5.3-flash
       api_key: os.environ/OPENAI_API_KEY
       api_base: os.environ/OPENAI_API_BASE
   - model_name: jobradar-smart        # генерация, сложные рассуждения
     litellm_params:
-      model: openai/glm-4.6
+      model: openai/glm-5.3
       api_key: os.environ/OPENAI_API_KEY
       api_base: os.environ/OPENAI_API_BASE
 
