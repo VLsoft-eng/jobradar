@@ -23,8 +23,23 @@ from platform_core.interfaces.context import default_db_path, shared_session
 from platform_core.interfaces.task_queue import TaskQueue
 from platform_core.memory.session_store import SQLiteSessionStore
 
+from agent_core.compaction import compact_session
+from agent_core.llm.gateway_adapter import GatewayLLMGateway
+
 SPINNER_FRAMES = "⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏"
 TRUNC = 160
+TIERS = ("cheap", "smart")
+
+
+def _unwrap_gateway(runner: Any) -> Any:
+    """Найти LLMGateway внутри раннера (учитывая декораторы вида TracedRunner)."""
+    current, seen = runner, 0
+    while current is not None and seen < 6:
+        if hasattr(current, "gateway"):
+            return current.gateway
+        current = getattr(current, "runner", None) or getattr(current, "_inner", None)
+        seen += 1
+    return None
 
 
 # ---------------------------------------------------------------------------
@@ -96,10 +111,13 @@ class ConfirmInteractive:
 
 
 HELP = """\
-  /tools    — какие тулы подключены
-  /history  — транскрипт текущей сессии
-  /tasks    — очередь задач (напоминания и др.)
-  /exit     — выход
+  /tools            — какие тулы подключены
+  /history          — транскрипт текущей сессии
+  /tasks            — очередь задач (напоминания и др.)
+  /new              — новая сессия (текущая сохраняется)
+  /compact          — сжать историю текущей сессии (суммаризация через модель)
+  /model [tier]     — показать/сменить тир модели: cheap (5.3-flash) | smart (5.3)
+  /exit             — выход
   всё остальное — просто текст: агент поймёт и позовёт нужные тулы\
 """
 
@@ -114,7 +132,8 @@ def _gateway_alive(timeout_s: float = 2.0) -> bool:
         return False
 
 
-def run_pretty_repl(db: str | None = None, *, args: argparse.Namespace) -> int:
+def run_pretty_repl(db: str | None = None, *, args: argparse.Namespace,
+                    gateway_client: Any = None) -> int:
     ansi = Ansi(sys.stdout.isatty() and not args.no_color)
     db = db or default_db_path()
     sessions = SQLiteSessionStore(db)
@@ -127,13 +146,15 @@ def run_pretty_repl(db: str | None = None, *, args: argparse.Namespace) -> int:
     built = build_agent(
         sessions,
         config=config,
-        gateway_client=GatewayClient(),
+        gateway_client=gateway_client if gateway_client is not None else GatewayClient(),
         queue=queue,
         confirm=(lambda command, matches: True) if args.yes else ConfirmInteractive(ansi),
         tracer=None if args.no_trace else Tracer(),
         channel="cli",
     )
     session_id = shared_session(sessions, "cli")
+    current_tier = built.tier
+    gateway = _unwrap_gateway(built.runner)
 
     print()
     print("  " + ansi.bold("JobRadar") + ansi.dim(
@@ -172,6 +193,42 @@ def run_pretty_repl(db: str | None = None, *, args: argparse.Namespace) -> int:
                 print("  " + ansi.dim("очередь пуста"))
             for task in tasks:
                 print("  " + ansi.dim(f"[{task.status}] {task.kind} → {task.result or ''}"))
+            continue
+        if low == "/new":
+            session_id = sessions.create_session({"source": "cli"})
+            print("  " + ansi.green(f"новая сессия: {session_id[:8]} (предыдущая сохранена)"))
+            continue
+        if low == "/compact":
+            if gateway is None:
+                print("  " + ansi.red("Error: у раннера нет gateway — компакция недоступна"))
+                continue
+            print("  " + ansi.dim("сжимаю историю через модель…"))
+            stats = compact_session(sessions, session_id, gateway, force=True, keep_recent=6)
+            if stats is None:
+                print("  " + ansi.dim("сжимать нечего (мало записей)"))
+            else:
+                print("  " + ansi.green(
+                    f"готово: было {stats['summarized_entries']} записей -> сводка + "
+                    f"{stats['kept_entries']} последних; "
+                    f"токены: {stats['before_tokens']} -> {stats['after_tokens']}"))
+            continue
+        if low == "/model" or low.startswith("/model "):
+            parts = line.split()
+            if len(parts) == 1:
+                print("  " + ansi.dim(f"текущий тир: {current_tier} "
+                                      f"(сменить: /model cheap | /model smart)"))
+                continue
+            tier = parts[1].lower()
+            if tier not in TIERS:
+                print("  " + ansi.red(f"неизвестный тир: {tier} (доступны: cheap, smart)"))
+                continue
+            if gateway is not None and hasattr(gateway, "set_tier"):
+                gateway.set_tier(tier)
+                current_tier = tier
+                print("  " + ansi.green(f"тир переключён: {current_tier} "
+                                        f"({'glm-5.3-flash' if tier == 'cheap' else 'glm-5.3'})"))
+            else:
+                print("  " + ansi.red("у текущего gateway нет переключения тира"))
             continue
         if low.startswith("/"):
             print(ansi.red(f"  неизвестная команда: {line} (см. /help)"))

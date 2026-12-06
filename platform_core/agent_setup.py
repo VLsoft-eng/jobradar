@@ -302,6 +302,11 @@ class _TurnRunner:
         self._config = config
         self._compactor = compactor
 
+    @property
+    def gateway(self) -> Any:
+        """LLMGateway цикла (напр. GatewayLLMGateway) — для /model и compaction."""
+        return self._gateway
+
     def run(self, session_id: str, user_input: str) -> Iterator[dict[str, Any]]:
         now = time.strftime("%Y-%m-%d %H:%M, %A")
         loop = AgentLoop(

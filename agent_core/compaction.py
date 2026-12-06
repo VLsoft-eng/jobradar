@@ -51,15 +51,17 @@ def compact_session(
     max_tokens: int = 8000,
     keep_recent: int = 6,
     skill: Optional[str] = "compaction",
+    force: bool = False,
 ) -> Optional[Dict[str, Any]]:
     """Compact a session if it exceeds ``max_tokens``. Returns stats or None.
 
     Keeps the ``keep_recent`` most recent entries verbatim; everything older
-    becomes a single summary entry. Not enough entries to drop -> no-op.
+    becomes a single summary entry. ``force=True`` ignores the token
+    threshold (manual /compact) but still requires entries to drop.
     """
     entries = store.get_messages(session_id)
     before = total_tokens(entries)
-    if before <= max_tokens or len(entries) <= keep_recent:
+    if len(entries) <= keep_recent or (not force and before <= max_tokens):
         return None
 
     older, recent = entries[:-keep_recent], entries[-keep_recent:]

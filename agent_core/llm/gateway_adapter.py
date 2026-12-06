@@ -32,6 +32,10 @@ class GatewayLLMGateway:
         self._tier = tier
         self._skill = skill
 
+    def set_tier(self, tier: str) -> None:
+        """Switch tier on the fly (/model cheap|smart) — no rebuild needed."""
+        self._tier = tier
+
     def chat(self, messages: List[ChatMessage], tools: Optional[List[ToolDef]] = None) -> ChatResponse:
         result = self._client.chat(
             [message_to_wire(message) for message in messages],
